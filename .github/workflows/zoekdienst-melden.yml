@@ -10,6 +10,11 @@ on:
         required: false
         type: string
         default: ""
+      proefmail:
+        description: 'Zet op "ja" om alleen één proefmail te sturen (er wordt niets vastgelegd)'
+        required: false
+        type: string
+        default: "nee"
 
 jobs:
   melden:
@@ -27,8 +32,10 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Nieuwe zoekopdrachten controleren
-        run: python zoekdienst_vergelijken.py --melden
+        run: |
+          if [ "$PROEFMAIL" = "ja" ]; then python zoekdienst_vergelijken.py --test-mail; else python zoekdienst_vergelijken.py --melden; fi
         env:
+          PROEFMAIL: ${{ github.event.inputs.proefmail }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
