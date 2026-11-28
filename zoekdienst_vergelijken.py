@@ -174,7 +174,19 @@ def main():
     ap.add_argument("--min-titel", type=float, default=0.82)
     ap.add_argument("--alles", action="store_true")
     ap.add_argument("--melden", action="store_true", help="uurlijkse modus: alleen nieuwe zoekopdrachten, mail bij treffer")
+    ap.add_argument("--test-mail", action="store_true", help="stuurt één nepmelding om te controleren dat de mail aankomt")
     args = ap.parse_args()
+    if args.test_mail:
+        from notifications import send_email
+        proef = {"auteur": "Voorbeeld Auteur", "titel": "Voorbeeldboek", "uitgever": "n.v.t.", "datum": "01-01-2026",
+                 "door": "Proefzoeker", "link": BASE + "/reagereradvertentie/0"}
+        boek = {"author": "Auteur, Voorbeeld", "title": "Voorbeeldboek", "price": 9.95, "location": "0000A", "id": 0}
+        body = ("DIT IS EEN PROEFMAIL: er is geen echte zoekopdracht.\n\n"
+                "Er is een nieuwe zoekopdracht op boekenzoekdienst.nl waar we misschien een boek voor hebben. Snel reageren loont!\n\n"
+                + opmaak(proef, [(1.0, True, boek)]))
+        send_email("[PROEF] 📚 Boekwinkel: iemand zoekt een boek dat we misschien hebben!", body)
+        print("Proefmail verstuurd.")
+        return
     if args.melden:
         return melden()
 
