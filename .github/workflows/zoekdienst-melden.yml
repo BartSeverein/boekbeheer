@@ -1,4 +1,4 @@
-name: Boekenzoekdienst: nieuwe zoekopdrachten melden (elk uur)
+name: Boekenzoekdienst - nieuwe zoekopdrachten melden (elk uur)
 
 # Kijkt of er nieuwe zoekopdrachten op boekenzoekdienst.nl staan en mailt direct als we het boek misschien hebben.
 # De eerste run legt alleen de bestaande lijst vast (geen mail). Timing via cron-job.org: elk uur.
