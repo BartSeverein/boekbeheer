@@ -5,7 +5,7 @@ Alleen lezen: er wordt niets in de database of op de site gewijzigd. Het haalt d
 (rustig, 1 seconde tussen pagina's), vergelijkt op titel en auteur (spelfouten en andere schrijfwijzen worden
 tot op zekere hoogte opgevangen) en toont de treffers met een link om te reageren.
 
-Gebruik:  python zoekdienst_vergelijken.py [--paginas 40] [--min-titel 0.82] [--alles]
+Gebruik:  python zoekdienst_vergelijken.py [--paginas 40] [--min-titel 0.82] [--alles] [--melden]
           --alles toont ook zwakkere treffers (titel lijkt, auteur niet).
 """
 import argparse
@@ -56,7 +56,13 @@ def _norm(s):
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
 
-def haal_lijst(max_paginas):
+def _ad_id(w):
+    m = re.search(r"/(\d+)\s*$", w.get("link") or "")
+    return int(m.group(1)) if m else None
+
+
+def haal_lijst(max_paginas, gezien=None):
+    """Haalt pagina's op. Met 'gezien' (verzameling advertentie-id's) stopt het zodra een hele pagina al bekend is."""
     wensen = []
     for n in range(1, max_paginas + 1):
         resp = requests.get(f"{BASE}/searchedbooks/{n}", timeout=30,
@@ -75,19 +81,52 @@ def haal_lijst(max_paginas):
         if not pagina:
             break
         wensen += pagina
+        if gezien is not None and all(_ad_id(w) in gezien for w in pagina):
+            break
         time.sleep(1)
     return wensen
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--paginas", type=int, default=40)
-    ap.add_argument("--min-titel", type=float, default=0.82)
-    ap.add_argument("--alles", action="store_true")
-    args = ap.parse_args()
+def zoek_treffers(wensen, voorraad, min_titel, alles):
+    """Geeft een lijst (wens, [(ratio, auteur_ok, boek), ...]) voor wensen met minstens één treffer."""
+    uit = []
+    for w in wensen:
+        wt = _norm(re.sub(r"\([^)]*\)", " ", w["titel"]))   # '(Luzac)' e.d. is uitgever/druk, niet de titel
+        wt_vol = _norm(w["auteur"] + " " + w["titel"])        # soms staat de titel bij de auteur ingevuld
+        wa = [t for t in _norm(w["auteur"]).split() if len(t) > 1]
+        if len(wt) < 4:
+            continue
+        achternaam = wa[-1] if wa else ""
+        gevonden = []
+        for b, bt, ba in voorraad:
+            auteur_ok = bool(achternaam) and (achternaam in ba or any(SequenceMatcher(None, achternaam, x).ratio() >= 0.85 for x in ba))
+            if len(bt) >= 10 and auteur_ok and (f" {bt} " in f" {wt} " or f" {bt} " in f" {wt_vol} "):
+                gevonden.append((1.0, True, b))
+                continue
+            sm = SequenceMatcher(None, wt, bt)
+            if sm.real_quick_ratio() < min_titel or sm.quick_ratio() < min_titel:
+                continue
+            r = sm.ratio()
+            if r < min_titel:
+                continue
+            if auteur_ok or alles:
+                gevonden.append((r, auteur_ok, b))
+        if gevonden:
+            uit.append((w, sorted(gevonden, key=lambda x: -x[0])[:3]))
+    return uit
 
-    wensen = haal_lijst(args.paginas)
-    print(f"{len(wensen)} gezochte boeken opgehaald")
+
+def opmaak(w, gevonden):
+    regels = []
+    for r, auteur_ok, b in gevonden:
+        regels.append(f"{'✅' if auteur_ok else '❓'} Gezocht door {w['door']} ({w['datum']}): {w['auteur']} — {w['titel']}"
+                      + (f" ({w['uitgever']})" if w['uitgever'] != 'n.v.t.' else ""))
+        regels.append(f"    Wij hebben: {b['author']} — {b['title']}  €{float(b['price']):.2f}  boek {b['id']}  locatie {b['location'] or '-'}  (titel {r:.0%})")
+        regels.append(f"    Reageren: {w['link']}\n")
+    return "\n".join(regels)
+
+
+def laad_voorraad():
     conn = get_connection()
     with conn.cursor() as cur:
         cur.execute("""SELECT id, title, author, price, location, amount FROM books
@@ -95,34 +134,58 @@ def main():
                          AND COALESCE(queued, FALSE) = FALSE AND COALESCE(title, '') <> ''""")
         boeken = cur.fetchall()
     conn.close()
-    voorraad = [(b, _norm(b["title"]), set(_norm(b["author"]).split())) for b in boeken]
-    print(f"{len(voorraad)} boeken in voorraad\n")
+    return [(b, _norm(b["title"]), set(_norm(b["author"]).split())) for b in boeken]
 
-    treffers = 0
-    for w in wensen:
-        wt = _norm(w["titel"])
-        wa = [t for t in _norm(w["auteur"]).split() if len(t) > 1]
-        if len(wt) < 4:
-            continue
-        gevonden = []
-        for b, bt, ba in voorraad:
-            sm = SequenceMatcher(None, wt, bt)
-            if sm.real_quick_ratio() < args.min_titel or sm.quick_ratio() < args.min_titel:
-                continue
-            r = sm.ratio()
-            if r < args.min_titel:
-                continue
-            achternaam = wa[-1] if wa else ""
-            auteur_ok = bool(achternaam) and (achternaam in ba or any(SequenceMatcher(None, achternaam, x).ratio() >= 0.85 for x in ba))
-            if auteur_ok or args.alles:
-                gevonden.append((r, auteur_ok, b))
-        for r, auteur_ok, b in sorted(gevonden, key=lambda x: -x[0])[:3]:
-            treffers += 1
-            print(f"{'✅' if auteur_ok else '❓'} Gezocht door {w['door']} ({w['datum']}): {w['auteur']} — {w['titel']}"
-                  + (f" ({w['uitgever']})" if w['uitgever'] != 'n.v.t.' else ""))
-            print(f"    Wij hebben: {b['author']} — {b['title']}  €{float(b['price']):.2f}  boek {b['id']}  locatie {b['location'] or '-'}  (titel {r:.0%})")
-            print(f"    Reageren: {w['link']}\n")
-    print(f"Klaar: {treffers} treffer(s) bij {len(wensen)} zoekopdrachten.")
+
+def melden():
+    """Uurlijkse controle: alleen NIEUWE zoekopdrachten bekijken; bij een treffer meteen een e-mail.
+    Eerste keer (lege tabel): alles als 'gezien' vastleggen zonder mail, zodat je niet 951 oude meldingen krijgt."""
+    from notifications import send_email
+    conn = get_connection()
+    with conn.cursor() as cur:
+        cur.execute("CREATE TABLE IF NOT EXISTS zoekdienst_gezien (ad_id BIGINT PRIMARY KEY, gezien_op TIMESTAMPTZ DEFAULT now())")
+        conn.commit()
+        cur.execute("SELECT ad_id FROM zoekdienst_gezien")
+        gezien = {int(r["ad_id"]) for r in cur.fetchall()}
+    eerste = not gezien
+    wensen = haal_lijst(40 if eerste else 6, None if eerste else gezien)
+    nieuw = [w for w in wensen if _ad_id(w) is not None and _ad_id(w) not in gezien]
+    print(f"{len(wensen)} opgehaald, {len(nieuw)} nieuw" + (" (eerste keer: alles vastleggen, geen mail)" if eerste else ""))
+    if nieuw and not eerste:
+        treffers = [(w, [g for g in gs if g[1]]) for w, gs in zoek_treffers(nieuw, laad_voorraad(), 0.82, False)]
+        treffers = [(w, gs) for w, gs in treffers if gs]
+        if treffers:
+            body = "Er is een nieuwe zoekopdracht op boekenzoekdienst.nl waar we misschien een boek voor hebben. Snel reageren loont!\n\n"
+            body += "\n".join(opmaak(w, gs) for w, gs in treffers)
+            send_email("📚 Boekwinkel: iemand zoekt een boek dat we misschien hebben!", body)
+            print(f"Mail verstuurd met {len(treffers)} treffer(s).")
+        else:
+            print("Geen treffers.")
+    with conn.cursor() as cur:
+        for w in nieuw:
+            cur.execute("INSERT INTO zoekdienst_gezien (ad_id) VALUES (%s) ON CONFLICT DO NOTHING", (_ad_id(w),))
+    conn.commit()
+    conn.close()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--paginas", type=int, default=40)
+    ap.add_argument("--min-titel", type=float, default=0.82)
+    ap.add_argument("--alles", action="store_true")
+    ap.add_argument("--melden", action="store_true", help="uurlijkse modus: alleen nieuwe zoekopdrachten, mail bij treffer")
+    args = ap.parse_args()
+    if args.melden:
+        return melden()
+
+    wensen = haal_lijst(args.paginas)
+    print(f"{len(wensen)} gezochte boeken opgehaald")
+    voorraad = laad_voorraad()
+    print(f"{len(voorraad)} boeken in voorraad\n")
+    treffers = zoek_treffers(wensen, voorraad, args.min_titel, args.alles)
+    for w, gs in treffers:
+        print(opmaak(w, gs))
+    print(f"Klaar: {sum(len(g) for _, g in treffers)} treffer(s) bij {len(wensen)} zoekopdrachten.")
 
 
 if __name__ == "__main__":
