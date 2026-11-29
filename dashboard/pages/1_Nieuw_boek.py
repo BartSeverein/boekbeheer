@@ -221,7 +221,7 @@ elif ean.strip() and ean.strip() != "0":
 
 if vbp:
     # Eerste regel: de wettelijke vaste prijs voor een nieuw exemplaar (register Commissariaat voor de Media)
-    box_lines.insert(0, t("⚖️ Vaste boekenprijs (nieuw, wettelijk): €{0}", format_price_dot(vbp["price"]))
+    box_lines.insert(0, t("Vaste boekenprijs (nieuw, wettelijk): €{0}", format_price_dot(vbp["price"]))
                      + f" ({vbp['binding']}, {vbp['publisher']})")
 
 if external_metadata_preview and external_metadata_preview.get("prices"):
@@ -443,7 +443,9 @@ if isbn_is_valid and st.session_state.get("new_book_prefilled_isbn") != ean:
             if _match:
                 st.session_state[k("publisher_dd")] = _match
                 record_isbn_prefix_observation(ean, _match)
-            else:
+            elif not st.session_state.get(k("publisher_dd")) and not st.session_state.get(k("publisher_new")):
+                # onbekende uitgever: alleen de naam uit het register invullen als andere bronnen niets (of niets
+                # rijkers, zoals naam + adres + contact van Bol) opleverden
                 st.session_state[k("publisher_dd")] = NEW_PUBLISHER_SENTINEL
                 st.session_state[k("publisher_new")] = _vp
         if vbp.get("binding"):
