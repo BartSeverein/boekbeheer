@@ -29,6 +29,7 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from difflib import SequenceMatcher
+from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -4257,6 +4258,94 @@ def clean_boekwinkeltjes_title_and_bijz(titel, bijz):
         cleaned_bijz = cleaned_bijz.replace("Gebonden", "gebonden")
 
     return cleaned_titel, cleaned_bijz
+
+
+# ---------- Vaste boekenprijs (Commissariaat voor de Media, devasteboekenprijs.nl) ----------
+# Openbare raadpleegpagina, per ISBN één verzoek, alleen bij het aanmaken van een nieuw boek (door een mens
+# in gang gezet). De site laat via robots.txt geen automatische bezoekers toe: houd het daarom bij dit lage,
+# per boek enkele gebruik en bevraag de site nooit in bulk. Bij elke fout geeft de opzoeking gewoon None.
+VBP_URL = "https://devasteboekenprijs.nl/raadplegen-prijzen/"
+
+
+class _VbpRows(HTMLParser):
+    """Leest de rijen (tr.clickable-row) van de resultaattabel: per rij de celteksten en de link."""
+    def __init__(self):
+        super().__init__()
+        self.rows, self._row, self._cell, self._href = [], None, None, None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "tr" and "clickable-row" in (a.get("class") or ""):
+            self._row, self._href = [], a.get("data-href")
+        elif tag == "td" and self._row is not None:
+            self._cell = []
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "td" and self._cell is not None and self._row is not None:
+            self._row.append(" ".join("".join(self._cell).split()))
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            self.rows.append((self._row, self._href))
+            self._row = None
+
+
+@st.cache_data(ttl=30 * 24 * 3600, max_entries=300, show_spinner=False)
+def _vbp_fetch(isbn13):
+    """Eén opvraging. Geeft een dict, of None als het ISBN niet in het register staat; een netwerk- of
+    HTTP-fout geeft een uitzondering (en wordt daardoor niet in de cache bewaard)."""
+    resp = requests.get(
+        VBP_URL, params={"q": isbn13, "appearance_date_search": "", "appearance_search": ""}, timeout=8,
+        headers={"User-Agent": "Severein-boekbeheer (opzoeking per ISBN bij het invoeren van een nieuw boek)"},
+    )
+    resp.raise_for_status()
+    parser = _VbpRows()
+    parser.feed(resp.text)
+    for cells, href in parser.rows:
+        for i, cell in enumerate(cells):
+            if re.sub(r"\D", "", cell) == isbn13 and len(cells) >= i + 4:
+                vorm, uitgever, prijs_txt = cells[i + 1], cells[i + 2], cells[i + 3]
+                m = re.search(r"(\d+)[,.](\d{2})", prijs_txt)
+                if not m:
+                    continue
+                return {
+                    "price": float(f"{m.group(1)}.{m.group(2)}"),
+                    "title": cells[0], "binding": vorm, "publisher": uitgever,
+                    "url": ("https://devasteboekenprijs.nl" + href) if href and href.startswith("/") else VBP_URL,
+                }
+    return None
+
+
+def lookup_vaste_boekenprijs(isbn13):
+    """Vaste boekenprijs, titel, vorm en uitgever uit het register van het Commissariaat voor de Media.
+    Geeft None als het ISBN niet bekend is of de opzoeking mislukt (nooit een uitzondering)."""
+    isbn13 = re.sub(r"\D", "", isbn13 or "")
+    if len(isbn13) != 13:
+        return None
+    try:
+        return _vbp_fetch(isbn13)
+    except Exception:
+        return None
+
+
+_VBP_BINDING_NL = {"hardback": "gebonden", "hardcover": "gebonden", "gebonden": "gebonden", "paperback": "paperback",
+                   "softcover": "paperback", "pocket": "pocket"}
+_BINDING_WORDS = re.compile(r"\b(gebonden|hardcover|paperback|softcover|pocket|ringband|spiraalgebonden)\b", re.I)
+
+
+def apply_binding_to_bijz(bijz, vorm):
+    """Zet de vorm uit het register (Hardback, Paperback, ...) in Bijzonderheden: een bestaande vormaanduiding
+    wordt vervangen, anders komt hij achteraan. Onbekende vormen laten de tekst ongemoeid."""
+    term = _VBP_BINDING_NL.get((vorm or "").strip().lower())
+    if not term:
+        return bijz
+    bijz = (bijz or "").strip()
+    if _BINDING_WORDS.search(bijz):
+        return _BINDING_WORDS.sub(term, bijz, count=1)
+    return f"{bijz}, {term}" if bijz else term
 
 
 # ---------- Abebooks: laagste prijs, voor boeken die elders niet worden aangeboden ----------

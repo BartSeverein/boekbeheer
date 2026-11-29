@@ -769,3 +769,7 @@ EN.update({
     "Op Boekwinkeltjes: bij de eerstvolgende synchronisatie.": "On Boekwinkeltjes: at the next synchronisation.",
     "Op de webshop: aan het einde van de komende nacht.": "On the webshop: at the end of the coming night.",
 })
+
+EN.update({
+    "⚖️ Vaste boekenprijs (nieuw, wettelijk): €{0}": "⚖️ Fixed book price (new, statutory): €{0}",
+})
