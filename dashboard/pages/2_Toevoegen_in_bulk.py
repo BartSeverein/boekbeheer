@@ -48,7 +48,7 @@ st.caption(
 )
 
 st.warning(
-    t("Dit doet meerdere opzoekingen per ISBN (Boekwinkeltjes, Bol, ISBNdb, Google Books/Open Library), bij veel ISBN's tegelijk kan dit een flink deel van je ISBNdb-dagquotum opeisen en enige tijd duren.")
+    t("Dit doet meerdere opzoekingen per ISBN bij Boekwinkeltjes, Bol, ISBNdb, Google Books, Open Library en Commissariaat voor de Media. Bij veel ISBN's tegelijk kan dit enige tijd duren.")
 )
 
 bulk_duplicates = st.session_state.get("bulk_import_duplicates", None)

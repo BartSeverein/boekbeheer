@@ -585,7 +585,7 @@ else:
                         bw_box_lines.append(msg + ".")
                     elif market_info.get("lastOrder"):
                         bw_box_lines.append(
-                            t("Dit boek wordt momenteel niet aangeboden, maar is voor het laatst verkocht op {0} voor het bedrag van {1}.",
+                            t("Dit boek wordt momenteel niet aangeboden op Boekwinkeltjes, maar is voor het laatst verkocht op {0} voor het bedrag van {1}.",
                               market_info['lastOrder'], market_info['lastPrice'])
                         )
                     else:
