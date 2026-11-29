@@ -44,6 +44,8 @@ from common import (
     save_uploaded_images,
     lookup_boekwinkeltjes_market_info,
     lookup_book_metadata_external,
+    lookup_vaste_boekenprijs,
+    apply_binding_to_bijz,
     match_subjects_to_category,
     find_matching_publisher,
     record_isbn_prefix_observation,
@@ -158,6 +160,7 @@ SHIPPING_BW_OPTIONS = shipping_options_labels(SHIPPING_BRIEFPOST, SHIPPING_PAKKE
 market_info, market_error = None, None
 bol_count, bol_laagste, bol_hoogste = None, None, None
 external_metadata_preview = None
+vbp = None
 if isbn_is_valid:
     # Deze drie opzoekingen hebben niks met elkaar te maken, dus die halen we
     # gelijktijdig op in plaats van na elkaar — dat scheelt flink wachttijd,
@@ -170,10 +173,12 @@ if isbn_is_valid:
         # gebruikt. Door ze nu al gelijktijdig te starten staan ze (gecachet) klaar en hoeft het formulier er niet
         # meer na elkaar op te wachten. Een fout hier wordt verderop gewoon opnieuw (en dan zichtbaar) afgehandeld.
         future_bol_product = executor.submit(lookup_bol_catalog_product, ean)
+        future_vbp = executor.submit(lookup_vaste_boekenprijs, ean)
         future_bol_cats = executor.submit(lookup_bol_category_names, ean)
         market_info, market_error = future_market.result()
         bol_count, bol_laagste, bol_hoogste = future_bol_offers.result()
         external_metadata_preview = future_metadata.result()
+        vbp = future_vbp.result()
         for _f in (future_bol_product, future_bol_cats):
             try:
                 _f.result()
@@ -213,6 +218,11 @@ elif market_error == "Geen gegevens gevonden voor dit ISBN.":
     box_lines.append(t("Bij Boekwinkeltjes wordt dit boek momenteel niet aangeboden."))
 elif ean.strip() and ean.strip() != "0":
     st.caption(t('Kon geen marktgegevens ophalen: {0}', market_error))
+
+if vbp:
+    # Eerste regel: de wettelijke vaste prijs voor een nieuw exemplaar (register Commissariaat voor de Media)
+    box_lines.insert(0, t("⚖️ Vaste boekenprijs (nieuw, wettelijk): €{0}", format_price_dot(vbp["price"]))
+                     + f" ({vbp['binding']}, {vbp['publisher']})")
 
 if external_metadata_preview and external_metadata_preview.get("prices"):
     box_lines.append(t("Externe prijzen: ") + ", ".join(external_metadata_preview["prices"]))
@@ -355,7 +365,7 @@ if isbn_is_valid and st.session_state.get("new_book_prefilled_isbn") != ean:
             if bol_product.get("pages"):
                 bijz_parts.append(f"{bol_product['pages']}pp")
             if bol_product.get("binding"):
-                bijz_parts.append(bol_product["binding"])
+                bijz_parts.append(str(bol_product["binding"]).lower())
             if bijz_parts:
                 st.session_state[k("short")] = ", ".join(bijz_parts[:2]) + (
                     f", {bijz_parts[2]}" if len(bijz_parts) > 2 else ""
@@ -423,6 +433,21 @@ if isbn_is_valid and st.session_state.get("new_book_prefilled_isbn") != ean:
         suggested_bw_price = suggest_bulk_price(float(bol_laagste) - 2.25 - suggested_shipping_cost)
         if suggested_bw_price is not None:
             st.session_state[k("price")] = suggested_bw_price
+
+    # Het register van het Commissariaat voor de Media is officiële informatie: uitgever en vorm daaruit gelden
+    # als waarheid en overschrijven wat andere bronnen hierboven invulden.
+    if vbp:
+        if vbp.get("publisher"):
+            _vp = vbp["publisher"]
+            _match = _vp if _vp in known_publishers else find_matching_publisher(_vp)
+            if _match:
+                st.session_state[k("publisher_dd")] = _match
+                record_isbn_prefix_observation(ean, _match)
+            else:
+                st.session_state[k("publisher_dd")] = NEW_PUBLISHER_SENTINEL
+                st.session_state[k("publisher_new")] = _vp
+        if vbp.get("binding"):
+            st.session_state[k("short")] = apply_binding_to_bijz(st.session_state.get(k("short")), vbp["binding"])
 
     st.session_state["new_book_prefilled_isbn"] = ean
     st.rerun()
