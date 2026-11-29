@@ -4313,7 +4313,7 @@ def _vbp_fetch(isbn13):
                     continue
                 return {
                     "price": float(f"{m.group(1)}.{m.group(2)}"),
-                    "title": cells[0], "binding": vorm, "publisher": uitgever,
+                    "title": cells[0], "author": cells[i - 1] if i >= 1 else "", "binding": vorm, "publisher": uitgever,
                     "url": ("https://devasteboekenprijs.nl" + href) if href and href.startswith("/") else VBP_URL,
                 }
     return None
@@ -4329,6 +4329,63 @@ def lookup_vaste_boekenprijs(isbn13):
         return _vbp_fetch(isbn13)
     except Exception:
         return None
+
+
+_TUSSENVOEGSELS = {"van", "de", "den", "der", "het", "'t", "ter", "ten", "te", "von", "vom", "zu", "la", "le", "du", "del", "della",
+                   "di", "da", "dos", "das", "al", "el", "bin", "ibn", "op", "in", "aan", "onder", "over", "uit", "tot", "'s"}
+
+
+_EN_AL = re.compile(r"[\s,;/]*(?:\b(?:e\.?\s?a\.?|et\.?\s?al\.?|c\.?\s?s\.?|en\s+anderen|and\s+others)(?=\s*$))", re.I)
+
+
+def _sort_one_name(name):
+    """Eén naam naar 'achternaam, voornaam' (zie author_to_sort_form)."""
+    name = " ".join((name or "").split())
+    if not name or "," in name:
+        return name
+    parts = name.split(" ")
+    if not (2 <= len(parts) <= 5) or any(re.search(r"\d", p) or (p.isupper() and len(p) > 3 and "." not in p) for p in parts):
+        return name
+    # achternaam = laatste woord, plus eventuele tussenvoegsels er direct voor (van der, de, ...)
+    i = len(parts) - 1
+    while i > 1 and parts[i - 1].lower() in _TUSSENVOEGSELS:
+        i -= 1
+    first = parts[:i]
+    if not first:
+        return name
+    return f"{parts[-1]}, {' '.join(first + parts[i:-1])}"
+
+
+def author_to_sort_form(name):
+    """Auteursnaam uit het register naar de schrijfwijze van de app:
+      'Heidi Aalbrecht'                 -> 'Aalbrecht, Heidi'
+      'Jan van der Berg'                -> 'Berg, Jan van der'
+      'Bart Severein, Jules Severein'   -> 'Severein, Bart / Severein, Jules'
+      'Bart Severein e.a.'              -> 'Severein, Bart / e.a.'   (ook 'et al', 'c.s.', 'en anderen')
+    Meerdere namen worden met ' / ' gescheiden; 'e.a.' komt als aparte auteur achteraan. Een naam die al
+    'achternaam, voornaam' is, blijft staan. Namen van één woord of die op een organisatie lijken blijven ongemoeid."""
+    text = " ".join((name or "").split())
+    if not text:
+        return text
+    e_a = False
+    stripped = _EN_AL.sub("", text)
+    if stripped != text:
+        e_a, text = True, stripped.strip()
+    # scheiden op ; / & en ' en ' / ' and '
+    chunks = [c.strip() for c in re.split(r"\s*(?:;|/|&)\s*|\s+(?:en|and)\s+", text, flags=re.I) if c.strip()]
+    names = []
+    for chunk in chunks:
+        if "," in chunk:
+            segs = [s.strip() for s in chunk.split(",") if s.strip()]
+            # alleen een lijst van namen als elk stuk uit meerdere woorden bestaat; 'Severein, Bart' is al gesorteerd
+            if len(segs) > 1 and all(len(s.split()) >= 2 for s in segs):
+                names.extend(segs)
+                continue
+        names.append(chunk)
+    out = [_sort_one_name(n) for n in names]
+    if e_a:
+        out.append("e.a.")
+    return " / ".join(out)
 
 
 _VBP_BINDING_NL = {"hardback": "gebonden", "hardcover": "gebonden", "gebonden": "gebonden", "paperback": "paperback",
