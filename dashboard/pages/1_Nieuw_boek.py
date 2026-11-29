@@ -28,7 +28,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 
 import streamlit as st
-from i18n import category_option, is_english, t
+from i18n import category_option, current_language, is_english, t
 from bijz_en import bijz_input, finalize as finalize_bijz, finalize_long, long_label
 
 from common import (
@@ -280,7 +280,10 @@ if abebooks_result:
 # beschrijving als uitgangswaarde voorinvullen — maar alleen de eerste keer voor
 # deze ISBN, en alleen in lege velden, zodat we niets overschrijven wat je zelf
 # al had aangepast.
-if isbn_is_valid and st.session_state.get("new_book_prefilled_isbn") != ean:
+# Na het omschakelen van taal verdwijnt de inhoud van de formuliervelden (ze worden in die run niet getekend), terwijl
+# 'al ingevuld voor dit ISBN' bleef staan: daarom per taal één keer opnieuw voorinvullen.
+if isbn_is_valid and (st.session_state.get("new_book_prefilled_isbn") != ean
+                      or st.session_state.get("new_book_prefilled_lang") != current_language()):
     if market_info:
         cleaned_titel, cleaned_bijz = clean_boekwinkeltjes_title_and_bijz(
             market_info.get("titel"), market_info.get("bijz")
@@ -455,6 +458,7 @@ if isbn_is_valid and st.session_state.get("new_book_prefilled_isbn") != ean:
             st.session_state[k("short")] = apply_binding_to_bijz(st.session_state.get(k("short")), vbp["binding"])
 
     st.session_state["new_book_prefilled_isbn"] = ean
+    st.session_state["new_book_prefilled_lang"] = current_language()
     st.rerun()
 
 st.divider()
@@ -758,6 +762,7 @@ if st.button(t('Boek toevoegen'), type="primary", key="new_book_submit"):
         # Volgend, gegarandeerd leeg formulier: de versie omhoog zodat elk veld
         # (behalve Locatie) een verse widget krijgt
         st.session_state.pop("new_book_prefilled_isbn", None)
+        st.session_state.pop("new_book_prefilled_lang", None)
         st.session_state.pop("new_book_existing_for", None)
         st.session_state["new_book_form_version"] = v + 1
 
