@@ -771,5 +771,5 @@ EN.update({
 })
 
 EN.update({
-    "⚖️ Vaste boekenprijs (nieuw, wettelijk): €{0}": "⚖️ Fixed book price (new, statutory): €{0}",
+    "Vaste boekenprijs (nieuw, wettelijk): €{0}": "⚖️ Fixed book price (new, statutory): €{0}",
 })
