@@ -46,6 +46,7 @@ from common import (
     lookup_book_metadata_external,
     lookup_vaste_boekenprijs,
     apply_binding_to_bijz,
+    author_to_sort_form,
     match_subjects_to_category,
     find_matching_publisher,
     record_isbn_prefix_observation,
@@ -448,6 +449,8 @@ if isbn_is_valid and st.session_state.get("new_book_prefilled_isbn") != ean:
                 # rijkers, zoals naam + adres + contact van Bol) opleverden
                 st.session_state[k("publisher_dd")] = NEW_PUBLISHER_SENTINEL
                 st.session_state[k("publisher_new")] = _vp
+        if vbp.get("author"):   # ook de auteur ligt wettelijk vast: geldt als waarheid
+            st.session_state[k("author")] = author_to_sort_form(vbp["author"])
         if vbp.get("binding"):
             st.session_state[k("short")] = apply_binding_to_bijz(st.session_state.get(k("short")), vbp["binding"])
 
