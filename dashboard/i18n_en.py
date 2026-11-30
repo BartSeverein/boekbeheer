@@ -194,7 +194,7 @@ EN.update({
 EN.update({
     '📥 Toevoegen in bulk': '📥 Bulk add',
     "Upload een tekstbestand met ISBN's. Pas als je een boek hieronder hebt gecontroleerd en in het boek de wachtrij op 'Nee' blijft, gaat het mee met [de eerstvolgende synchronisatie](https://boekbeheer.streamlit.app/Hulp_en_instellingen#druppelsysteem-boekwinkeltjes) naar de webshop, Bol en Boekwinkeltjes. Zie [de handleiding](https://boekbeheer.streamlit.app/Hulp_en_instellingen) voor meer info.": "Upload a text file with ISBNs. Only once you have checked a book below and its queue setting stays at 'No' does it go along with [the next synchronisation](https://boekbeheer.streamlit.app/Hulp_en_instellingen#druppelsysteem-boekwinkeltjes) to the webshop, Bol and Boekwinkeltjes. See [the manual](https://boekbeheer.streamlit.app/Hulp_en_instellingen) for more info.",
-    "Dit doet meerdere opzoekingen per ISBN (Boekwinkeltjes, Bol, ISBNdb, Google Books/Open Library), bij veel ISBN's tegelijk kan dit een flink deel van je ISBNdb-dagquotum opeisen en enige tijd duren.": "This does several lookups per ISBN (Boekwinkeltjes, Bol, ISBNdb, Google Books/Open Library); with many ISBNs at once this can use up a good part of your ISBNdb daily quota and take some time.",
+    "Dit doet meerdere opzoekingen per ISBN bij Boekwinkeltjes, Bol, ISBNdb, Google Books, Open Library en Commissariaat voor de Media. Bij veel ISBN's tegelijk kan dit enige tijd duren.": "This does several lookups per ISBN at Boekwinkeltjes, Bol, ISBNdb, Google Books, Open Library and the Dutch Media Authority. For many ISBNs at once this can take a while.",
     '**Tekstbestand met één ISBN per regel, mag ISBN-10 of ISBN-13 zijn**': '**Text file with one ISBN per line, may be ISBN-10 or ISBN-13**',
     'Tekstbestand': 'Text file',
     '📋 Boeken die wachten op controle': '📋 Books waiting to be checked',
@@ -617,7 +617,7 @@ EN.update({
     '✅ "{0}" is aangepast en opgeslagen (id {1})': '✅ "{0}" has been changed and saved (id {1})',
     ' en komt online:': ' and will go online:',
     "Het boek staat in de wachtrij en gaat nergens naartoe totdat je dat op 'Nee' zet.": "The book is in the queue and goes nowhere until you set that to 'No'.",
-    'Dit boek wordt momenteel niet aangeboden, maar is voor het laatst verkocht op {0} voor het bedrag van {1}.': 'This book is not currently offered, but was last sold on {0} for {1}.',
+    'Dit boek wordt momenteel niet aangeboden op Boekwinkeltjes, maar is voor het laatst verkocht op {0} voor het bedrag van {1}.': 'This book is not currently offered on Boekwinkeltjes, but was last sold on {0} for {1}.',
     'Dit boek wordt niet aangeboden op Boekwinkeltjes.': 'This book is not offered on Boekwinkeltjes.',
     "Synchronisatie staat uit ('Geen push'): het boek gaat niet naar Boekwinkeltjes, de webshop of Bol.": "Synchronisation is off ('No push'): the book does not go to Boekwinkeltjes, the webshop or Bol.",
     'Niet op de webshop want er is geen voorraad.': 'Not on the webshop because there is no stock.',
@@ -772,4 +772,14 @@ EN.update({
 
 EN.update({
     "Vaste boekenprijs (nieuw, wettelijk): €{0}": "Fixed book price (new, statutory): €{0}",
+})
+
+EN.update({
+    "{0}: {1} × {2} px. Google Merchant Center wil minimaal 500 × 500 px; je kunt de foto toch opslaan.":
+        "{0}: {1} × {2} px. Google Merchant Center requires at least 500 × 500 px; you can still save the photo.",
+})
+
+EN.update({
+    "Let op: {0} is {1} × {2} px. Google Merchant Center wil minimaal 500 × 500 px voor webshopfoto's.":
+        "Note: {0} is {1} × {2} px. Google Merchant Center requires at least 500 × 500 px for webshop photos.",
 })
