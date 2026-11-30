@@ -6,6 +6,7 @@ Is alleen 'Niet voorradig' gekozen, dan zijn locatie en verzendkosten niet zicht
 'Laatste prijs Boekwinkeltjes'.
 """
 
+import io
 import re
 from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
@@ -978,6 +979,18 @@ else:
                         _lines.append("- " + t("Niet op de webshop want er is geen voorraad."))
                     else:
                         _lines.append("- " + t("Op de webshop: prijs en voorraad bij de eerstvolgende catalogus-run, de rest aan het einde van de komende nacht."))
+                # Webshopfoto's onder 500x500 px: Google Merchant Center eist dat vanaf 31 januari 2027 (alleen de kop van het
+                # bestand wordt gelezen). Het formulier tekent bij een upload niet opnieuw, dus de melding komt na het opslaan.
+                _web_new = ([new_front_file] if (new_front_file is not None and front_allowed) else []) + web_files[:room]
+                for _f in _web_new:
+                    try:
+                        from PIL import Image
+                        _w, _h = Image.open(io.BytesIO(_f.getvalue())).size
+                    except Exception:
+                        continue
+                    if min(_w, _h) < 500:
+                        _lines.append("- " + t("Let op: {0} is {1} × {2} px. Google Merchant Center wil minimaal 500 × 500 px voor webshopfoto's.",
+                                               _f.name, _w, _h))
                 st.session_state["book_saved_msg"] = "\n".join(_lines)
                 st.rerun()
 

@@ -23,6 +23,7 @@ afhankelijke velden direct meebewegen.
 
 from pathlib import Path
 
+import io
 import base64
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -642,6 +643,16 @@ def collect_images():
 # pagina met al zijn opzoekingen. Bij opslaan lezen we de foto's uit de sessie (collect_images).
 @st.fragment
 def image_section():
+    # Streamlit toont onder elk uploadveld een vaste tekst ('200MB per file • JPG, PNG'); die vervangen we door onze eigen,
+    # met de minimale afmeting die Google Merchant Center vanaf 31 januari 2027 eist.
+    st.markdown(
+        """<style>
+        [data-testid="stFileUploaderDropzoneInstructions"] small { font-size: 0 !important; }
+        [data-testid="stFileUploaderDropzoneInstructions"] small::after {
+            content: "JPG, PNG \\2022  max 200 MB \\2022  min 500x500 px"; font-size: 0.875rem; }
+        </style>""",
+        unsafe_allow_html=True,
+    )
     front_file = st.file_uploader(
         t('Voorkant (1 afbeelding, voor alle platformen)'),
         type=["jpg", "jpeg", "png"],
@@ -662,6 +673,19 @@ def image_section():
         accept_multiple_files=True,
         key=k("images_upload"),
     )
+
+    # Waarschuwing (geen blokkade) bij een webshopfoto onder 500x500 px: Google Merchant Center eist dat vanaf 31 januari 2027.
+    # Alleen de kop van het bestand wordt gelezen, dus dit kost nauwelijks tijd.
+    _web_files = ([front_file] if front_file is not None else []) + list((st.session_state.get(k("web_upload")) or [])[:2])
+    for _f in _web_files:
+        try:
+            from PIL import Image
+            _w, _h = Image.open(io.BytesIO(_f.getvalue())).size
+        except Exception:
+            continue
+        if min(_w, _h) < 500:
+            st.warning(t("{0}: {1} × {2} px. Google Merchant Center wil minimaal 500 × 500 px; je kunt de foto toch opslaan.",
+                         _f.name, _w, _h))
 
     # De voorkant is de eigen upload, of anders de automatisch gevonden omslag (via ISBNdb/Google Books/Open Library).
     front_image, _others, all_images, external_images = collect_images()
