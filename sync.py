@@ -403,13 +403,14 @@ def _first_value(source, *names):
     return None
 
 
-def pull_orders():
+def pull_orders(orders_iter=None, log=True):
+    """Haalt alle Boekwinkeltjes-orders op en slaat ze op. Met orders_iter worden alleen die orders opgeslagen (snelle sync)."""
     conn = get_connection()
     count = 0
     keys_logged = False
     try:
         with conn.cursor() as cur:
-            for order in api_client.iter_all_orders():
+            for order in (orders_iter if orders_iter is not None else api_client.iter_all_orders()):
                 book = order.get("book") or {}
                 buyer = order.get("buyer") or {}
                 address = buyer.get("address") or {}
@@ -480,8 +481,9 @@ def pull_orders():
                 if count % PULL_COMMIT_EVERY == 0:
                     conn.commit()
         conn.commit()
-        _log(conn, "pull", "orders", "ok", f"{count} {_n(count, 'order', 'orders')} verwerkt")
-        conn.commit()
+        if log:
+            _log(conn, "pull", "orders", "ok", f"{count} {_n(count, 'order', 'orders')} verwerkt")
+            conn.commit()
     except Exception as e:
         conn.rollback()
         _log(conn, "pull", "orders", "error", str(e))
@@ -4026,6 +4028,47 @@ def _ensure_bol_condition_columns(conn):
     _BOL_CONDITION_COLUMNS_CHECKED = True
 
 
+def _process_new_bol_sales(conn):
+    """Verwerkt nieuwe, bevestigde Bol-verkopen in de voorraad (lokaal en bij Boekwinkeltjes). Geeft het aantal terug."""
+    # Stap 1: nieuwe, bevestigde Bol-verkopen verwerken (via echte orders,
+    # nooit via een kaal voorraadgetal) — elke order hooguit één keer.
+    # Een orderregel met alleen een annuleringsaanvraag (CANCELLATION_REQUESTED) telt
+    # bewust nog wél als verkocht, tot de annulering definitief is: zo kan er niet per
+    # ongeluk een boek dubbel verkocht worden terwijl de aanvraag nog openstaat.
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, book_id FROM orders
+            WHERE platform = 'Bol' AND COALESCE(stock_adjusted, FALSE) = FALSE
+              AND status != 'CANCELLED' AND book_id IS NOT NULL
+            """
+        )
+        new_sales = cur.fetchall()
+
+    sold_count = 0
+    for sale in new_sales:
+        with conn.cursor() as cur:
+            cur.execute("SELECT amount, price FROM books WHERE id = %(id)s", {"id": sale["book_id"]})
+            book_row = cur.fetchone()
+            if book_row:
+                new_amount = max((book_row["amount"] or 0) - 1, 0)
+                cur.execute(
+                    "UPDATE books SET amount = %(amount)s WHERE id = %(id)s",
+                    {"amount": new_amount, "id": sale["book_id"]},
+                )
+                try:
+                    payload = {"amount": new_amount}
+                    if book_row["price"] is not None:
+                        payload["price"] = float(book_row["price"])
+                    api_client.update_book(sale["book_id"], payload)
+                except Exception:
+                    pass  # wordt bij de eerstvolgende sync opnieuw geprobeerd, dankzij stap 2 hieronder
+            cur.execute("UPDATE orders SET stock_adjusted = TRUE WHERE id = %(id)s", {"id": sale["id"]})
+        conn.commit()
+        sold_count += 1
+    return sold_count
+
+
 def sync_stock_with_bol():
     """
     Voorraad afstemmen met Bol — met opzet ASYMMETRISCH:
@@ -4077,42 +4120,7 @@ def sync_stock_with_bol():
                 )
         conn.commit()
 
-        # Stap 1: nieuwe, bevestigde Bol-verkopen verwerken (via echte orders,
-        # nooit via een kaal voorraadgetal) — elke order hooguit één keer.
-        # Een orderregel met alleen een annuleringsaanvraag (CANCELLATION_REQUESTED) telt
-        # bewust nog wél als verkocht, tot de annulering definitief is: zo kan er niet per
-        # ongeluk een boek dubbel verkocht worden terwijl de aanvraag nog openstaat.
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id, book_id FROM orders
-                WHERE platform = 'Bol' AND COALESCE(stock_adjusted, FALSE) = FALSE
-                  AND status != 'CANCELLED' AND book_id IS NOT NULL
-                """
-            )
-            new_sales = cur.fetchall()
-
-        sold_count = 0
-        for sale in new_sales:
-            with conn.cursor() as cur:
-                cur.execute("SELECT amount, price FROM books WHERE id = %(id)s", {"id": sale["book_id"]})
-                book_row = cur.fetchone()
-                if book_row:
-                    new_amount = max((book_row["amount"] or 0) - 1, 0)
-                    cur.execute(
-                        "UPDATE books SET amount = %(amount)s WHERE id = %(id)s",
-                        {"amount": new_amount, "id": sale["book_id"]},
-                    )
-                    try:
-                        payload = {"amount": new_amount}
-                        if book_row["price"] is not None:
-                            payload["price"] = float(book_row["price"])
-                        api_client.update_book(sale["book_id"], payload)
-                    except Exception:
-                        pass  # wordt bij de eerstvolgende sync opnieuw geprobeerd, dankzij stap 2 hieronder
-                cur.execute("UPDATE orders SET stock_adjusted = TRUE WHERE id = %(id)s", {"id": sale["id"]})
-            conn.commit()
-            sold_count += 1
+        sold_count = _process_new_bol_sales(conn)
 
         # Stap 2: onze eigen voorraad (nooit andersom) naar Bol pushen, maar
         # uitsluitend als bescherming tegen overselling — dus alleen als WIJ
@@ -4189,7 +4197,122 @@ def sync_stock_with_bol():
         raise
 
 
+def _process_new_bw_orders(lap=None):
+    """
+    Snelle route voor Boekwinkeltjes-verkopen: haalt alleen de nieuwste bestellingen op (nieuwste eerst, 20 per pagina),
+    zoekt bestellingen die nieuw zijn of net 'shipped_paid' zijn geworden, zet ze in de orders-tabel, vraagt van die boeken
+    (en alleen die) de actuele voorraad bij Boekwinkeltjes op en zet het aantal bij Bol omlaag als het daar hoger staat.
+    Geeft (aantal bestellingen, aantal boeken, aantal Bol-aanpassingen) terug.
+    """
+    conn = get_connection()
+    try:
+        actionable = []   # bestellingen die nieuw zijn of van status veranderd
+        page = 1
+        while page <= 5:
+            orders = api_client._extract_list(api_client.get_orders_page(page=page), "orders")
+            if not orders:
+                break
+            ids = [o.get("id") for o in orders if o.get("id") is not None]
+            with conn.cursor() as cur:
+                cur.execute("SELECT id, status FROM orders WHERE id = ANY(%(ids)s)", {"ids": ids})
+                known = {r["id"]: r["status"] for r in cur.fetchall()}
+            fresh = [o for o in orders if o.get("id") not in known or known[o.get("id")] != o.get("status")]
+            actionable.extend(fresh)
+            if len(fresh) < len(orders):
+                break   # op deze pagina staan al bekende bestellingen: verder terug hoeven we niet
+            page += 1
+        if lap:
+            lap(f"Boekwinkeltjes-bestellingen bekeken ({len(actionable)} nieuw of gewijzigd)")
+        if not actionable:
+            return 0, 0, 0
+        pull_orders(orders_iter=iter(actionable), log=False)
+
+        # Alleen 'shipped_paid' haalt een exemplaar van de voorraad af.
+        book_ids = []
+        for o in actionable:
+            bid = (o.get("book") or {}).get("id")
+            if o.get("status") == "shipped_paid" and bid is not None and bid not in book_ids:
+                book_ids.append(bid)
+
+        bol_adjustments = 0
+        for bid in book_ids:
+            try:
+                current = api_client.get_book(bid)
+                data = current.get("data", current) if isinstance(current, dict) else {}
+                amount = data.get("amount") if isinstance(data, dict) else None
+            except api_client.BoekwinkeltjesAPIError as e:
+                print(f"  boek {bid}: voorraad ophalen mislukt ({str(e)[:120]}); de volledige sync pakt dit later op")
+                continue
+            if amount is None:
+                continue
+            with conn.cursor() as cur:
+                cur.execute("UPDATE books SET amount = %(a)s WHERE id = %(id)s AND COALESCE(pending_push, FALSE) = FALSE",
+                            {"a": amount, "id": bid})
+                cur.execute(
+                    """
+                    SELECT m.offer_id, m.bol_stock FROM books b JOIN bol_offer_mapping m ON m.ean = b.ean
+                    WHERE b.id = %(id)s AND b.ean IS NOT NULL AND b.ean != '' AND b.ean != '0'
+                    """, {"id": bid})
+                m = cur.fetchone()
+            conn.commit()
+            if m and amount < (m["bol_stock"] or 0):
+                try:
+                    bol_client.update_offer_stock(m["offer_id"], amount)
+                    with conn.cursor() as cur:
+                        cur.execute("UPDATE bol_offer_mapping SET bol_stock = %(a)s WHERE offer_id = %(o)s",
+                                    {"a": amount, "o": m["offer_id"]})
+                    conn.commit()
+                    bol_adjustments += 1
+                except Exception as e:  # noqa: BLE001
+                    print(f"  Bol {m['offer_id']}: voorraad bijstellen mislukt ({str(e)[:120]}); de volledige sync herstelt dit")
+        _log(conn, "sync", "stock_quick", "ok",
+             f"{len(actionable)} {_n(len(actionable), 'bestelling', 'bestellingen')}, {len(book_ids)} {_n(len(book_ids), 'boek', 'boeken')} "
+             f"bijgewerkt, {bol_adjustments} {_n(bol_adjustments, 'Bol-aanbieding', 'Bol-aanbiedingen')} naar beneden bijgesteld",
+             platform="BW")
+        conn.commit()
+        return len(actionable), len(book_ids), bol_adjustments
+    finally:
+        conn.close()
+
+
 def quick_stock_sync():
+    """
+    Snelle voorraadsync (elke paar minuten): kijkt alleen naar de nieuwste bestellingen bij Boekwinkeltjes en Bol, in
+    plaats van alle boeken en alle Bol-aanbiedingen op te halen. Het werk is dus evenredig met het aantal verkopen,
+    niet met het aantal boeken. De volledige sync blijft als vangnet voor al het andere.
+    """
+    import time as _time
+    t0 = _time.perf_counter()
+
+    def _lap(label):
+        print(f"[{_time.perf_counter() - t0:6.1f}s] {label}", flush=True)
+
+    try:
+        _process_new_bw_orders(_lap)
+    except Exception as e:  # noqa: BLE001
+        print(f"Boekwinkeltjes-bestellingen verwerken mislukt: {str(e)[:300]}")
+    _lap("Boekwinkeltjes-verkopen verwerkt")
+    try:
+        pull_bol_orders()
+    except Exception:
+        pass  # al gelogd in pull_bol_orders()
+    _lap("Bol-orders opgehaald")
+    conn = get_connection()
+    try:
+        n = _process_new_bol_sales(conn)
+        conn.commit()
+        print(f"  {n} nieuwe Bol-verkopen verwerkt")
+    finally:
+        conn.close()
+    _lap("Bol-verkopen in de voorraad verwerkt")
+    try:
+        restock_bol_offers()
+    except Exception:
+        pass
+    _lap("herstelde boeken bij Bol weer klaargezet")
+
+
+def quick_stock_sync_oud():
     """
     Lichte, snelle synchronisatie voor tussen de volledige syncs in: ververst
     de boekenlijst (voor actuele Boekwinkeltjes-voorraad) en de Bol-orders
