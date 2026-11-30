@@ -651,9 +651,12 @@ def image_section():
         [data-testid="stFileUploaderDropzoneInstructions"],
         [data-testid="stFileUploaderDropzoneInstructions"] * { font-size: 0 !important; line-height: 0 !important; }
         [data-testid="stFileUploaderDropzoneInstructions"]::after {
-            content: "JPG, PNG \\2022  max 200 MB \\2022  min 500x500 px";
+            content: "__UPLOADTEKST__";
             font-size: 0.875rem !important; line-height: 1.4 !important; opacity: 0.65; }
-        </style>""",
+        </style>""".replace(
+            "__UPLOADTEKST__",
+            "JPG, PNG \\2022  max 200MB \\2022  min 500x500px" if is_english() else "JPG, PNG \\2022  max 200 MB \\2022  min 500x500 px",
+        ),
         unsafe_allow_html=True,
     )
     front_file = st.file_uploader(
