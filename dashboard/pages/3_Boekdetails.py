@@ -813,6 +813,25 @@ else:
                     )
 
                 st.markdown(t('**📷 Afbeeldingen toevoegen**'))
+                # Vaste tekst onder de uploadvelden vervangen door onze eigen, met de minimale afmeting voor webshopfoto's
+                # ('Overige foto's' gaan niet naar de webshop en hebben die eis dus niet).
+                st.markdown(
+                    """<style>
+                    [data-testid="stFileUploaderDropzoneInstructions"],
+                    [data-testid="stFileUploaderDropzoneInstructions"] * { font-size: 0 !important; line-height: 0 !important; }
+                    [data-testid="stFileUploaderDropzoneInstructions"]::after {
+                        content: "__UPLOADTEKST__";
+                        font-size: 0.875rem !important; line-height: 1.4 !important; opacity: 0.65; }
+                    .st-key-__OVERIGE__ [data-testid="stFileUploaderDropzoneInstructions"]::after { content: "__OVERIGETEKST__"; }
+                    </style>""".replace(
+                        "__UPLOADTEKST__",
+                        "JPG, PNG \\2022  max 200MB \\2022  min 500x500px" if is_english() else "JPG, PNG \\2022  max 200 MB \\2022  min 500x500 px",
+                    ).replace("__OVERIGE__", f"{edit_prefix}_images_upload").replace(
+                        "__OVERIGETEKST__",
+                        "JPG, PNG \\2022  max 200MB" if is_english() else "JPG, PNG \\2022  max 200 MB",
+                    ),
+                    unsafe_allow_html=True,
+                )
                 front_allowed = front_upload_allowed(images)
                 new_front_file = st.file_uploader(
                     t('Voorkant (1 afbeelding, voor alle platformen)'),
