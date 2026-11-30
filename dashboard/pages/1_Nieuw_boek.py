@@ -647,9 +647,12 @@ def image_section():
     # met de minimale afmeting die Google Merchant Center vanaf 31 januari 2027 eist.
     st.markdown(
         """<style>
-        [data-testid="stFileUploaderDropzoneInstructions"] small { font-size: 0 !important; }
-        [data-testid="stFileUploaderDropzoneInstructions"] small::after {
-            content: "JPG, PNG \\2022  max 200 MB \\2022  min 500x500 px"; font-size: 0.875rem; }
+        /* tekst van Streamlit onzichtbaar maken (op elk niveau), onze eigen tekst erachter zetten */
+        [data-testid="stFileUploaderDropzoneInstructions"],
+        [data-testid="stFileUploaderDropzoneInstructions"] * { font-size: 0 !important; line-height: 0 !important; }
+        [data-testid="stFileUploaderDropzoneInstructions"]::after {
+            content: "JPG, PNG \\2022  max 200 MB \\2022  min 500x500 px";
+            font-size: 0.875rem !important; line-height: 1.4 !important; opacity: 0.65; }
         </style>""",
         unsafe_allow_html=True,
     )
