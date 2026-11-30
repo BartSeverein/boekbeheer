@@ -10,25 +10,47 @@ on:
         default: ""
   # timing nu via cron-job.org, zie projectnotities
 
+# Eigen rij, los van de volledige sync (groep 'boekwinkeltjes-sync'). Deelden ze één rij, dan hield deze vaak draaiende sync
+# de rij bezet en werd elke volledige sync, die wilde wachten, door de volgende voorraadrun verdrongen.
+# Om niet tegelijk met de volledige sync te draaien slaat deze run over als die loopt of wacht (zie eerste stap):
+# de volledige sync past de voorraad zelf ook aan, dus er gaat niets verloren.
 concurrency:
-  group: boekwinkeltjes-sync
+  group: boekwinkeltjes-stock
   cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   quick-stock-sync:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Overslaan als de volledige sync loopt of wacht
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          busy=$(gh api "repos/${{ github.repository }}/actions/workflows/sync.yml/runs?per_page=10" \
+            --jq '[.workflow_runs[] | select(.status=="in_progress" or .status=="queued" or .status=="waiting" or .status=="pending")] | length' || echo 0)
+          echo "Volledige sync loopt of wacht: ${busy:-0}"
+          if [ "${busy:-0}" != "0" ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; echo "Overgeslagen: de volledige sync stemt de voorraad zelf ook af."; fi
+
       - uses: actions/checkout@v4
+        if: steps.check.outputs.skip != 'true'
 
       - uses: actions/setup-python@v5
+        if: steps.check.outputs.skip != 'true'
         with:
           python-version: "3.11"
 
       - name: Install dependencies
+        if: steps.check.outputs.skip != 'true'
         run: pip install -r requirements.txt
 
       - name: Run quick stock sync
+        if: steps.check.outputs.skip != 'true'
         run: python main.py quick-stock-sync
         env:
           BOEKWINKELTJES_ENV: ${{ secrets.BOEKWINKELTJES_ENV }}
