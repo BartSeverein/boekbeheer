@@ -43,9 +43,7 @@ render_logo(Path(__file__).parent.parent / "assets" / "logo_mail.png")
 _current_user = require_login()
 st.title(t('📥 Toevoegen in bulk'))
 
-st.caption(
-    t("Upload een tekstbestand met ISBN's. Pas als je een boek hieronder hebt gecontroleerd en in het boek de wachtrij op 'Nee' blijft, gaat het mee met [de eerstvolgende synchronisatie](https://boekbeheer.streamlit.app/Hulp_en_instellingen#druppelsysteem-boekwinkeltjes) naar de webshop, Bol en Boekwinkeltjes. Zie [de handleiding](https://boekbeheer.streamlit.app/Hulp_en_instellingen) voor meer info.")
-)
+st.caption(t("Upload een tekstbestand met ISBN's."))
 
 st.warning(
     t("Dit doet meerdere opzoekingen per ISBN bij Boekwinkeltjes, Bol, ISBNdb, Google Books, Open Library en Commissariaat voor de Media. Bij veel ISBN's tegelijk kan dit enige tijd duren.")
