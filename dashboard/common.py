@@ -732,32 +732,92 @@ def get_db_url():
 _BOOK_COLS_LIGHT = None   # kolomnamen van books zonder de lange beschrijving (eenmalig opgehaald)
 
 
-@st.cache_data(ttl=300, max_entries=2)
-def load_books(full=False):
-    """
-    Alle boeken. Standaard ZONDER de lange beschrijving: die is het zwaarst en bijna niemand heeft hem nodig, terwijl
-    elke keer dat deze cache vervalt de hele tabel uit de database wordt gehaald (dat telt mee in het dataverbruik van
-    Supabase). Boekdetails haalt de lange tekst van één boek apart op (get_long_description); de back-upvergelijking
-    gebruikt full=True.
-    """
-    global _BOOK_COLS_LIGHT
+@st.cache_data(ttl=900, max_entries=1)
+def _load_books_full():
+    """Alle boeken mét lange beschrijving (alleen voor de back-upvergelijking)."""
     conn = psycopg2.connect(get_db_url())
     try:
-        if full:
-            return pd.read_sql("SELECT * FROM books", conn)
-        if _BOOK_COLS_LIGHT is None:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() "
-                    "AND table_name = 'books' AND column_name <> 'long_description' ORDER BY ordinal_position"
-                )
-                _BOOK_COLS_LIGHT = [r[0] for r in cur.fetchall()]
-        if not _BOOK_COLS_LIGHT:
-            return pd.read_sql("SELECT * FROM books", conn)
-        cols = ", ".join('"' + c + '"' for c in _BOOK_COLS_LIGHT)
-        return pd.read_sql(f"SELECT {cols} FROM books", conn)
+        return pd.read_sql("SELECT * FROM books", conn)
     finally:
         conn.close()
+
+
+@st.cache_resource
+def _books_store():
+    """Eén gedeelde bewaarplaats voor alle sessies: de boekentabel, wanneer die is geladen en welke boeken ververst moeten."""
+    import threading
+    return {"df": None, "loaded": 0.0, "dirty": set(), "all_dirty": True, "lock": threading.Lock()}
+
+
+BOOKS_MAX_AGE_SECONDS = 900   # na zo lang wordt toch alles opnieuw geladen (vangt wijzigingen door de sync op)
+
+
+def _books_light_columns(conn):
+    global _BOOK_COLS_LIGHT
+    if _BOOK_COLS_LIGHT is None:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() "
+                "AND table_name = 'books' AND column_name <> 'long_description' ORDER BY ordinal_position"
+            )
+            _BOOK_COLS_LIGHT = [r[0] for r in cur.fetchall()]
+    return _BOOK_COLS_LIGHT
+
+
+def load_books(full=False):
+    """
+    Alle boeken. Standaard ZONDER de lange beschrijving: die is het zwaarst en bijna niemand heeft hem nodig. Boekdetails
+    haalt de lange tekst van één boek apart op (get_long_description); de back-upvergelijking gebruikt full=True.
+
+    De tabel wordt één keer geladen en door alle sessies gedeeld. Na het opslaan van één boek hoeft niet alles opnieuw uit de
+    database: load_books.clear([id, ...]) markeert alleen die boeken, en de eerstvolgende aanroep haalt alleen die rijen op
+    en vervangt ze. load_books.clear() zonder id's (of na BOOKS_MAX_AGE_SECONDS) laadt alles opnieuw.
+    """
+    if full:
+        return _load_books_full().copy()
+    store = _books_store()
+    with store["lock"]:
+        conn = None
+        try:
+            stale = store["df"] is None or store["all_dirty"] or (time.time() - store["loaded"]) > BOOKS_MAX_AGE_SECONDS
+            if stale or store["dirty"]:
+                conn = psycopg2.connect(get_db_url())
+                cols = _books_light_columns(conn)
+                if not cols:
+                    stale, select = True, "*"
+                else:
+                    select = ", ".join('"' + c + '"' for c in cols)
+                if stale:
+                    store["df"] = pd.read_sql(f"SELECT {select} FROM books", conn)
+                    store["loaded"] = time.time()
+                    store["all_dirty"] = False
+                    store["dirty"] = set()
+                else:
+                    ids = sorted(store["dirty"])
+                    part = pd.read_sql(f"SELECT {select} FROM books WHERE id = ANY(%(ids)s)", conn, params={"ids": ids})
+                    keep = store["df"][~store["df"]["id"].isin(ids)]
+                    store["df"] = pd.concat([keep, part], ignore_index=True) if not part.empty else keep.reset_index(drop=True)
+                    store["dirty"] = set()
+            return store["df"].copy()
+        finally:
+            if conn is not None:
+                conn.close()
+
+
+def _clear_books(ids=None):
+    """Zonder id's: alles opnieuw laden. Met een lijst id's (of één id): alleen die boeken opnieuw ophalen."""
+    store = _books_store()
+    with store["lock"]:
+        _load_books_full.clear()
+        if ids is None:
+            store["all_dirty"] = True
+        else:
+            if isinstance(ids, (int, str)) or hasattr(ids, "item"):
+                ids = [ids]
+            store["dirty"].update(int(i) for i in ids)
+
+
+load_books.clear = _clear_books
 
 
 def get_long_description(book_id):
@@ -781,11 +841,29 @@ def _webshop_order_number(order_id):
     return (-int(order_id) - WEBSHOP_ID_BASE) // 1000
 
 
-@st.cache_data(ttl=300, max_entries=2)
-def load_orders(include_tests=False):
+# Kolommen van orders die alleen Orderdetails en Back-up bekijken nodig hebben (adres, contact, opmerking): Home en de rest
+# laden ze niet, want elke sessie krijgt een eigen kopie van deze hele tabel in het geheugen.
+_ORDER_COLS_HEAVY = {"buyer_email", "buyer_phone", "buyer_street", "buyer_number", "buyer_number_extra", "buyer_zip_code",
+                     "buyer_city", "buyer_country", "buyer_company", "buyer_language", "note", "last_synced_at"}
+_ORDER_COLS_LIGHT = None
+
+
+@st.cache_data(ttl=900, max_entries=3)
+def load_orders(include_tests=False, full=False):
+    """Alle orders. Standaard zonder adres- en contactgegevens van de koper (zie _ORDER_COLS_HEAVY); full=True geeft alles."""
+    global _ORDER_COLS_LIGHT
     conn = psycopg2.connect(get_db_url())
     try:
-        orders = pd.read_sql("SELECT * FROM orders", conn)
+        query = "SELECT * FROM orders"
+        if not full:
+            if _ORDER_COLS_LIGHT is None:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() "
+                                "AND table_name = 'orders' ORDER BY ordinal_position")
+                    _ORDER_COLS_LIGHT = [r[0] for r in cur.fetchall() if r[0] not in _ORDER_COLS_HEAVY]
+            if _ORDER_COLS_LIGHT:
+                query = "SELECT " + ", ".join('"' + col + '"' for col in _ORDER_COLS_LIGHT) + " FROM orders"
+        orders = pd.read_sql(query, conn)
     finally:
         conn.close()
     if not orders.empty and not include_tests:
@@ -796,6 +874,18 @@ def load_orders(include_tests=False):
         orders["order_date"] = pd.to_datetime(orders["order_date"], errors="coerce")
         orders["revenue"] = orders["book_price"].fillna(0) + orders["book_shipping_cost"].fillna(0)
     return orders
+
+
+@st.cache_data(ttl=900, max_entries=2)
+def get_ordered_book_ids():
+    """Verzameling book_id's waarvoor ooit een bestelling is geweest (klein, in plaats van de hele orders-tabel te laden)."""
+    conn = psycopg2.connect(get_db_url())
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT DISTINCT book_id FROM orders WHERE book_id IS NOT NULL")
+            return {int(r[0]) for r in cur.fetchall()}
+    finally:
+        conn.close()
 
 
 BOL_CONDITION_LABELS = {"NEW": "nieuw", "AS_NEW": "als nieuw", "GOOD": "goed", "REASONABLE": "redelijk", "MODERATE": "matig"}
@@ -1673,7 +1763,7 @@ def get_front_review_books(only_unchecked=True, only_bol=False, search="", limit
     return books, total
 
 
-@st.cache_data(ttl=300, max_entries=15)
+@st.cache_data(ttl=300, max_entries=6)
 def get_all_images(book_id):
     """
     Geeft alle afbeeldingen van een boek terug als dicts met url_large/url_medium/url_small,
@@ -3138,13 +3228,15 @@ def autofill_book_fields_from_isbn(isbn):
     # Deze hebben niks met elkaar te maken, dus gelijktijdig ophalen in plaats van
     # na elkaar — dat scheelt flink tijd, aangezien dit bij elk ISBN in een
     # bulk-import wordt herhaald.
-    with ThreadPoolExecutor(max_workers=3) as executor:
+    with ThreadPoolExecutor(max_workers=4) as executor:
         future_market = executor.submit(lookup_boekwinkeltjes_market_info, isbn)
         future_metadata = executor.submit(lookup_book_metadata_external, isbn)
         future_bol_offers = executor.submit(lookup_bol_competing_offers, isbn)
+        future_vbp = executor.submit(lookup_vaste_boekenprijs, isbn)
         market_info, _ = future_market.result()
         metadata = future_metadata.result()
         bol_count, bol_laagste, _ = future_bol_offers.result()
+        vbp = future_vbp.result()
 
     bol_price_basis = None  # Bol's laagste prijs, als daar de prijssuggestie op gebaseerd moet worden
     if market_info:
@@ -3245,6 +3337,21 @@ def autofill_book_fields_from_isbn(isbn):
                 fields["category1"] = cat1
             if cat2:
                 fields["category2"] = cat2
+
+    # Register van het Commissariaat voor de Media: auteur, uitgever en vorm daaruit gelden als waarheid (zie Nieuw boek)
+    if vbp:
+        if vbp.get("author"):
+            fields["author"] = author_to_sort_form(vbp["author"])
+        if vbp.get("publisher"):
+            _vp = vbp["publisher"]
+            _known_vp = get_known_publishers()
+            _match_vp = _vp if _vp in _known_vp else find_matching_publisher(_vp)
+            if _match_vp:
+                publisher_candidate = _match_vp
+            elif not publisher_candidate:
+                publisher_candidate = _vp   # onbekende uitgever: alleen als geen enkele andere bron er een had
+        if vbp.get("binding"):
+            fields["short_description"] = apply_binding_to_bijz(fields.get("short_description"), vbp["binding"])
 
     if publisher_candidate:
         known = get_known_publishers()

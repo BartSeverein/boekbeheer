@@ -145,6 +145,7 @@ btn_col1, btn_col2, btn_col3, _spacer = st.columns([1, 1, 1, 4])
 with btn_col1:
     if st.button(t('🔄 Ververs data')):
         st.cache_data.clear()
+        load_books.clear()
         st.rerun()
 
 with btn_col2:
