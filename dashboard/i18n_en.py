@@ -783,3 +783,7 @@ EN.update({
     "Let op: {0} is {1} × {2} px. Google Merchant Center wil minimaal 500 × 500 px voor webshopfoto's.":
         "Note: {0} is {1} × {2} px. Google Merchant Center requires at least 500 × 500 px for webshop photos.",
 })
+
+EN.update({
+    "Upload een tekstbestand met ISBN's.": "Upload a text file with ISBNs.",
+})
