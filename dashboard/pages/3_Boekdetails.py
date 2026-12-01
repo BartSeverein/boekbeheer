@@ -18,7 +18,7 @@ from pathlib import Path
 from common import (
     load_books,
     get_long_description,
-    load_orders,
+    get_ordered_book_ids,
     get_bol_offer_eans,
     get_bol_offer_stocks,
     find_main_image_index,
@@ -97,7 +97,7 @@ if _saved_msg:
         height=0,
     )
 
-books_all, orders = load_books(), load_orders()
+books_all = load_books()
 
 # Filterknoppen (combineerbaar). Staan er geen filters aan, dan zie je alle boeken.
 F_STOCK = "📗 Voorradig"
@@ -191,7 +191,7 @@ if not books_all.empty:
                       & books["publisher_name"].fillna("").astype(str).str.strip().eq("")]
     if F_BOLZERO in filters:
         # Voorraad 0, er staat nog een Bol-aanbieding, en er is nooit een bestelling voor het boek geweest: wel opruimen, maar eerst even nagaan waarom.
-        _ordered = set(orders["book_id"].dropna().astype(int)) if not orders.empty else set()
+        _ordered = get_ordered_book_ids()
         books = books[(books["amount"].fillna(0) == 0) & books["ean"].astype(str).isin(get_bol_offer_eans())
                       & ~books["id"].isin(_ordered)]
     if f_from:
@@ -321,7 +321,7 @@ else:
                     user_short_name=current_user_short_name(),
                     previous_values={"push_enabled": False},
                 )
-                load_books.clear()
+                load_books.clear([chosen_id])
                 st.success(t('Synchronisatie weer aangezet. Wordt bij de eerstvolgende synchronisatie opnieuw geprobeerd.'))
                 st.rerun()
         elif not book_push_enabled and not book_queued and chosen_id < 0:
@@ -334,7 +334,7 @@ else:
                     user_short_name=current_user_short_name(),
                     previous_values={"push_enabled": False},
                 )
-                load_books.clear()
+                load_books.clear([chosen_id])
                 st.success(t('Vrijgegeven. Het boek wordt bij de eerstvolgende synchronisatie aangemaakt.'))
                 st.rerun()
 
@@ -349,7 +349,7 @@ else:
                 if st.button(t('Verwijderen'), key=f"del_unplaced_btn_{chosen_id}", disabled=not _sure):
                     if delete_unplaced_book(chosen_id):
                         st.session_state.pop("current_book_id", None)
-                        load_books.clear()
+                        load_books.clear([chosen_id])
                         st.success(t('Het boek is verwijderd.'))
                         st.rerun()
                     else:
@@ -968,7 +968,7 @@ else:
                 if images_to_save:
                     save_uploaded_images(chosen_id, images_to_save)
 
-                load_books.clear()
+                load_books.clear([chosen_id])
                 get_all_images.clear()
                 # Het boek blijft zichtbaar: wisselt de voorraad tussen 0 en meer dan 0, dan wisselt de voorraadknop mee.
                 _f = list(filters)
@@ -1010,6 +1010,11 @@ else:
                     if min(_w, _h) < 500:
                         _lines.append("- " + t("Let op: {0} is {1} × {2} px. Google Merchant Center wil minimaal 500 × 500 px voor webshopfoto's.",
                                                _f.name, _w, _h))
+                if st.session_state.get("terug_naar_bulk_id") == chosen_id:
+                    # Kwam je hier vanuit 'Toevoegen in bulk': na het opslaan meteen terug naar de wachtrij daar.
+                    st.session_state.pop("terug_naar_bulk_id", None)
+                    st.session_state["bulk_queue_loc_done"] = "\n".join(_lines)
+                    st.switch_page("pages/2_Toevoegen_in_bulk.py")
                 st.session_state["book_saved_msg"] = "\n".join(_lines)
                 st.rerun()
 

@@ -146,7 +146,7 @@ if isbn_is_valid:
                     user_short_name=current_user_short_name(),
                     previous_values={"amount": existing_book["amount"]},
                 )
-                load_books.clear()
+                load_books.clear([existing_book["id"]])
                 st.session_state.pop("new_book_existing_for", None)
                 st.success(t('Voorraad verhoogd naar {0}.', (existing_book['amount'] or 0) + 1))
         with existing_col_button:
@@ -792,7 +792,7 @@ if st.button(t('Boek toevoegen'), type="primary", key="new_book_submit"):
             )
             save_uploaded_images(temp_id, images_to_save)
 
-        load_books.clear()
+        load_books.clear([temp_id])
 
         # Volgend, gegarandeerd leeg formulier: de versie omhoog zodat elk veld
         # (behalve Locatie) een verse widget krijgt

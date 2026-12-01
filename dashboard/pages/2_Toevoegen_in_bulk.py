@@ -67,7 +67,7 @@ if bulk_duplicates:
                     user_short_name=current_user_short_name(),
                     previous_values={"amount": existing["amount"]},
                 )
-                load_books.clear()
+                load_books.clear([existing["id"]])
                 st.session_state["bulk_import_duplicates"] = [
                     pair for pair in bulk_duplicates if pair[1]["id"] != existing["id"]
                 ]
@@ -192,7 +192,7 @@ else:
                 for _b in shown_books:
                     save_book_edits(_b["id"], {"location": new_location}, user_short_name=_me,
                                     previous_values={"location": _b.get("location")})
-                load_books.clear()
+                load_books.clear([_b["id"] for _b in shown_books])
                 st.session_state["bulk_queue_loc_done"] = t('De locatie van {0} boeken is gewijzigd naar {1}.', len(shown_books), new_location)
                 st.rerun()
     _per_pagina = 50
@@ -210,11 +210,12 @@ else:
         with col_edit:
             if st.button(t('Bewerken'), key=f"edit_queued_{book['id']}"):
                 st.session_state["preselect_book_id"] = book["id"]
+                st.session_state["terug_naar_bulk_id"] = book["id"]
                 st.switch_page("pages/3_Boekdetails.py")
         with col_delete:
             if st.button(t('Verwijderen'), key=f"delete_queued_{book['id']}"):
                 delete_book(book["id"])
-                load_books.clear()
+                load_books.clear([book["id"]])
                 st.success(t("'{0}' verwijderd.", book['title'] or book['ean'] or book['id']))
                 st.rerun()
 
@@ -235,9 +236,10 @@ if (_current_user is None) or (_current_user.get("role") == "beheerder"):
             if _cr.button(t('✅ Vrijgeven'), key=f"release_awaiting_{_b['id']}"):
                 _new, _old = {"push_enabled": True}, {"push_enabled": False}
                 save_book_edits(_b["id"], _new, user_short_name=current_user_short_name(), previous_values=_old)
-                load_books.clear()
+                load_books.clear([_b["id"]])
                 st.session_state["bulk_queue_loc_done"] = t("'{0}' vrijgegeven voor synchronisatie.", _b["title"] or _b["ean"] or _b["id"])
                 st.rerun()
             if _ce.button(t('Bewerken'), key=f"edit_awaiting_{_b['id']}"):
                 st.session_state["preselect_book_id"] = _b["id"]
+                st.session_state["terug_naar_bulk_id"] = _b["id"]
                 st.switch_page("pages/3_Boekdetails.py")

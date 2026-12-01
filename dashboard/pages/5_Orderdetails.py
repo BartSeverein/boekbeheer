@@ -50,7 +50,7 @@ def _set_webshop_status(lo, hi, new):
     st.session_state.setdefault("status_override", {})[(lo, hi)] = new
 
 
-books, orders = load_books(), load_orders()
+books, orders = load_books(), load_orders(full=True)
 for (_lo_, _hi_), _new_ in st.session_state.get("status_override", {}).items():
     orders.loc[(orders["platform"] == "Webshop") & orders["id"].between(_lo_, _hi_), "status"] = _new_
 
