@@ -8,7 +8,9 @@ Klassen (opgeslagen als books.shipping_format, het Boekwinkeltjes-verzendformaat
 De verpakkingsgewichten en verzendbedragen komen uit de instellingen op 'Hulp en instellingen'.
 
 Regels
-- Boek met bekend gewicht (books.weight_g > 0, ook een schatting): de klasse volgt het gewicht.
+- Boek met gevonden of zelf ingevuld gewicht (books.weight_g > 0): de klasse volgt het gewicht, omhoog en omlaag.
+- Boek met geschat gewicht (books.weight_estimated): de klasse gaat alleen omhoog, nooit omlaag; een schatting is te onzeker
+  om een boek naar de brievenbus te verlagen.
 - Boek zonder gewicht: de klasse blijft zoals hij is. Heeft het nog geen verzendformaat, dan volgt dat uit het verzendbedrag
   (anders klasse 3).
 - Verandert de klasse, dan krijgt het boek ook het verzendbedrag van die klasse en gaat het (als het op Boekwinkeltjes staat,
@@ -93,17 +95,20 @@ def main():
         cost_of = {1: brief, 3: pakket, 4: heavy or pakket}
         print(f"Bedragen: brief {brief}, pakket {pakket}, zwaar {cost_of[4]}; verpakking: envelop {pack_mail} g, pakje {pack_parcel} g")
 
-        cur.execute("""SELECT id, title, weight_g, shipping_format, shipping_cost, COALESCE(queued, FALSE) AS queued,
+        cur.execute("""SELECT id, title, weight_g, shipping_format, shipping_cost, COALESCE(queued, FALSE) AS queued, weight_estimated,
                               COALESCE(push_enabled, TRUE) AS push_enabled FROM books ORDER BY id""")
         books = list(cur.fetchall())
 
     changes = []
-    stats = {"gelijk": 0, "omhoog": 0, "omlaag": 0, "formaat ingevuld": 0, "zonder gewicht": 0}
+    stats = {"gelijk": 0, "omhoog": 0, "omlaag": 0, "formaat ingevuld": 0, "zonder gewicht": 0, "geschat, niet verlaagd": 0}
     for b in books:
         cur_class, derived = class_of(b["shipping_format"], b["shipping_cost"], brief, pakket, heavy)
         w = b["weight_g"] or 0
         if w > 0:
             new = 4 if w + pack_parcel >= 2000 else (3 if w + pack_mail > 1000 else 1)
+            if b["weight_estimated"] and new < cur_class:
+                new = cur_class   # geschat gewicht verlaagt nooit
+                stats["geschat, niet verlaagd"] += 1
         else:
             new = cur_class
             stats["zonder gewicht"] += 1
