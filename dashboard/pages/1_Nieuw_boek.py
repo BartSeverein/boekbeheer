@@ -58,6 +58,8 @@ from common import (
     determine_busstuk,
     get_shipping_costs,
     shipping_class_for_weight,
+    parse_pages_binding,
+    estimate_weight_g,
     shipping_cost_for_class,
     shipping_amount_label,
     shipping_options_labels,
@@ -323,7 +325,7 @@ if isbn_is_valid and (st.session_state.get("new_book_prefilled_isbn") != ean
             st.session_state[k("author")] = metadata["author"]
         if metadata.get("language") and not st.session_state.get(k("language")):
             st.session_state[k("language")] = metadata["language"]
-        if metadata.get("weight_g") and not st.session_state.get(k("weight_g")):
+        if metadata.get("weight_g") and not st.session_state.get(k("weight_g")):   # Open Library; Bol gaat hieronder voor
             st.session_state[k("weight_g")] = int(metadata["weight_g"])
         if metadata.get("bijz") and not st.session_state.get(k("short")):
             st.session_state[k("short")] = metadata["bijz"]
@@ -361,6 +363,8 @@ if isbn_is_valid and (st.session_state.get("new_book_prefilled_isbn") != ean
     # kanttekening bij lookup_bol_catalog_product)
     bol_product = lookup_bol_catalog_product(ean)
     if bol_product:
+        if bol_product.get("weight_g"):
+            st.session_state[k("weight_g")] = int(bol_product["weight_g"])
         if bol_product.get("title") and not st.session_state.get(k("title")):
             st.session_state[k("title")] = bol_product["title"]
         if bol_product.get("author") and not st.session_state.get(k("author")):
@@ -467,6 +471,15 @@ if isbn_is_valid and (st.session_state.get("new_book_prefilled_isbn") != ean
             st.session_state[k("author")] = author_to_sort_form(vbp["author"])
         if vbp.get("binding"):
             st.session_state[k("short")] = apply_binding_to_bijz(st.session_state.get(k("short")), vbp["binding"])
+
+    # Geen gewicht gevonden (Bol, Open Library): schatten uit pagina's en vorm in Bijzonderheden, A5 (busstuk).
+    st.session_state.pop(k("weight_est_value"), None)
+    if not st.session_state.get(k("weight_g")):
+        _pg, _kd = parse_pages_binding(st.session_state.get(k("short")), (bol_product or {}).get("pages"))
+        _est = estimate_weight_g(_pg, _kd, big=False)
+        if _est:
+            st.session_state[k("weight_g")] = _est
+            st.session_state[k("weight_est_value")] = _est
 
     st.session_state["new_book_prefilled_isbn"] = ean
     st.session_state["new_book_prefilled_lang"] = current_language()
@@ -606,6 +619,9 @@ with col_b:
     weight_g = st.number_input(
         t('Gewicht van het boek (gram, 0 = onbekend)'), min_value=0, max_value=20000, step=10, key=k("weight_g")
     )
+    _weight_is_estimate = bool(weight_g) and st.session_state.get(k("weight_est_value")) == int(weight_g)
+    if _weight_is_estimate:
+        st.caption(t("Dit gewicht is geschat uit pagina's en vorm."))
     if is_english():
         _bijz_state = bijz_input(k("short"), new=True, long_key=k("long"))
         short_description = ""   # wordt bij het opslaan samengesteld (en zo nodig vertaald)
@@ -787,6 +803,7 @@ if st.button(t('Boek toevoegen'), type="primary", key="new_book_submit"):
                 "category3": category3,
                 "language": language,
                 "weight_g": int(weight_g) if weight_g else None,
+                "weight_estimated": True if _weight_is_estimate else (False if weight_g else None),
                 "short_description": short_description,
                 "long_description": long_description,
                 "push_enabled": push_enabled_choice == "Push naar de webshop, Boekwinkeltjes en eventueel Bol",

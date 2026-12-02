@@ -419,7 +419,8 @@ else:
             st.markdown(t('**Categorie:** {0}', ' / '.join(category_label(c) for c in categories) if categories else '–'))
             st.markdown(t('**Taal:** {0}', na(b['language'])))
             _w_now = int(b["weight_g"]) if "weight_g" in b.index and pd.notna(b["weight_g"]) else 0
-            st.markdown(t('**Gewicht:** {0}', f"{_w_now} g" if _w_now > 0 else t("Onbekend")))
+            _w_est = _w_now > 0 and "weight_estimated" in b.index and pd.notna(b["weight_estimated"]) and bool(b["weight_estimated"])
+            st.markdown(t('**Gewicht:** {0}', (f"{_w_now} g" + (" " + t("(geschat)") if _w_est else "")) if _w_now > 0 else t("Onbekend")))
             st.markdown(t('**ISBN:** {0}', format_isbn(b['ean'])))
             st.markdown(t('**Boeknummer:** {0}', int(chosen_id)))
             try:
@@ -795,6 +796,7 @@ else:
                     )
                     edit_language = st.text_input(t('Taal'), value=_s(b["language"]), key=f"{edit_prefix}_language")
                     _w_old = int(b["weight_g"]) if "weight_g" in b.index and pd.notna(b["weight_g"]) else 0
+                    _w_est_old = _w_old > 0 and "weight_estimated" in b.index and pd.notna(b["weight_estimated"]) and bool(b["weight_estimated"])
                     edit_weight = st.number_input(
                         t('Gewicht van het boek (gram, 0 = onbekend)'), min_value=0, max_value=20000, step=10,
                         value=_w_old, key=f"{edit_prefix}_weight_g",
@@ -951,6 +953,8 @@ else:
                         "push_enabled": edit_push_enabled,
                         "queued": edit_queued,
                         "weight_g": int(edit_weight),
+                        # zelf ingevuld of gewijzigd = geen schatting meer
+                        "weight_estimated": (_w_est_old if int(edit_weight) == _w_old else False) if int(edit_weight) > 0 else None,
                     },
                     user_short_name=current_user_short_name(),
                     previous_values={
@@ -972,6 +976,7 @@ else:
                         "push_enabled": b["push_enabled"],
                         "queued": b["queued"],
                         "weight_g": _w_old,
+                        "weight_estimated": (_w_est_old if _w_old > 0 else None),
                     },
                 )
 
