@@ -89,6 +89,16 @@ def phone_for(cfg, lang="nl"):
 
 # ---------- Instellingen uit de omgeving ----------
 
+def _postcard_rates():
+    """Verzendkosten voor ansichtkaarten in cent: (Nederland, buitenland). WEBSHOP_POSTCARD_SHIPPING="2.80/4.22" past ze aan."""
+    raw = (os.environ.get("WEBSHOP_POSTCARD_SHIPPING") or "2.80/4.22").replace(",", ".")
+    nl, _, abroad = raw.partition("/")
+    try:
+        return (int(round(float(nl) * 100)), int(round(float(abroad or nl) * 100)))
+    except ValueError:
+        return (280, 422)
+
+
 def shop_config():
     """
     Instellingen van de webshop, uit omgevingsvariabelen (in GitHub Actions: secrets/variabelen).
@@ -100,7 +110,8 @@ def shop_config():
     def money(text):
         return int(round(float(text.strip().replace(",", ".").replace("€", "")) * 100))
     # Verzendtarieven per land: WEBSHOP_SHIPPING_RATES="NL=3.95/6.95,DE=7.50/12.00,FR=8.00/13.00,OTHER=10.00/16.00"
-    # (klein/groot pakje). OTHER geldt voor elk ander land uit WEBSHOP_COUNTRIES.
+    # (klein/groot/zwaar; de derde, voor pakketten van 2 tot 5 kg, mag ontbreken: dan geldt het tarief van groot).
+    # OTHER geldt voor elk ander land uit WEBSHOP_COUNTRIES.
     rates = {}
     for part in (os.environ.get("WEBSHOP_SHIPPING_RATES") or "").replace(";", ",").split(","):
         if "=" not in part:
@@ -109,13 +120,14 @@ def shop_config():
         code = code.strip().upper()
         code = "OTHER" if code in ("OTHER", "OVERIG", "*") else code
         try:
-            small, _, large = value.partition("/")
-            rates[code] = (money(small), money(large or small))
+            small, _, rest = value.partition("/")
+            large, _, heavy = rest.partition("/")
+            rates[code] = (money(small), money(large or small), money(heavy or large or small))
         except ValueError:
             pass
     # Oude instelling WEBSHOP_COUNTRY_SURCHARGE (toeslag op het NL-tarief) blijft werken als er geen eigen tarief is.
     if "NL" not in rates:
-        rates["NL"] = (default_ship, max(default_ship, 695))
+        rates["NL"] = (default_ship, max(default_ship, 695), max(default_ship, 695))
     for part in (os.environ.get("WEBSHOP_COUNTRY_SURCHARGE") or "").replace(";", ",").split(","):
         if "=" in part:
             code, value = part.split("=", 1)
@@ -125,7 +137,7 @@ def shop_config():
             except ValueError:
                 continue
             if code not in rates:
-                rates[code] = (rates["NL"][0] + add, rates["NL"][1] + add)
+                rates[code] = (rates["NL"][0] + add, rates["NL"][1] + add, rates["NL"][2] + add)
     countries = [c.strip().upper() for c in (os.environ.get("WEBSHOP_COUNTRIES") or "NL").split(",") if c.strip()]
     # Een land zonder eigen tarief en zonder OTHER doen we niet aan.
     skipped = [c for c in countries if c != "NL" and c not in rates and "OTHER" not in rates]
@@ -147,6 +159,7 @@ def shop_config():
         "default_shipping_cents": default_ship,
         # Een boek geldt als klein pakje als zijn eigen verzendprijs (uit de database) hierop of eronder zit, anders groot.
         "small_max_cents": int(os.environ.get("WEBSHOP_SMALL_MAX_CENTS") or 400),
+        "postcard_shipping_cents": _postcard_rates(),
         "shipping_rates": {c: list(v) for c, v in rates.items()},
         "extra_per_additional_book_cents": int(os.environ.get("WEBSHOP_EXTRA_PER_BOOK_CENTS") or 0),
         "free_shipping_from_cents": int(os.environ.get("WEBSHOP_FREE_SHIPPING_FROM_CENTS") or 0),

@@ -29,7 +29,7 @@ from pathlib import Path
 from . import i18n
 from .authors import build_authors
 from .common import NORM_MAP, address_for, eur, norm, phone_for, shop_config, slugify
-from .pages import Site
+from .pages import Site, esc
 
 HERE = Path(__file__).parent
 PER_PAGE = 48
@@ -113,7 +113,7 @@ def load_from_postgres(conn):
         cur.execute(
             """
             SELECT id, title, author, COALESCE(NULLIF(publisher_name, ''), publisher) AS publisher, ean, language,
-                   short_description, long_description, price, shipping_cost, amount, category1, category2, listing_date, location
+                   short_description, long_description, price, shipping_cost, amount, category1, category2, listing_date, location, shipping_format
             FROM books
             WHERE COALESCE(amount, 0) > 0 AND COALESCE(pending_create, FALSE) = FALSE AND COALESCE(queued, FALSE) = FALSE
               AND price IS NOT NULL AND price > 0 AND COALESCE(title, '') <> ''
@@ -126,7 +126,7 @@ def load_from_postgres(conn):
             cur.execute(
                 """
                 SELECT id, title, author, COALESCE(NULLIF(publisher_name, ''), publisher) AS publisher, ean, language,
-                       short_description, long_description, price, shipping_cost, amount, category1, category2, listing_date, location
+                       short_description, long_description, price, shipping_cost, amount, category1, category2, listing_date, location, shipping_format
                 FROM books
                 WHERE COALESCE(amount, 0) <= 0 AND COALESCE(pending_create, FALSE) = FALSE AND COALESCE(queued, FALSE) = FALSE
                   AND price IS NOT NULL AND price > 0 AND COALESCE(title, '') <> ''
@@ -181,7 +181,7 @@ def load_from_postgres(conn):
             "language": r["language"], "short": r["short_description"], "long": r["long_description"],
             "price": float(r["price"]), "shipping": float(r["shipping_cost"]) if r["shipping_cost"] is not None else None,
             "amount": int(r["amount"]), "category1": r["category1"], "category2": r["category2"],
-            "listing_date": r["listing_date"], "db_pages": db_pages.get(int(r["id"])),
+            "listing_date": r["listing_date"], "shipping_format": r.get("shipping_format"), "china_loc": "C" in (r.get("location") or "").upper(), "db_pages": db_pages.get(int(r["id"])),
             "images": [{"image_id": i["image_id"], "url_large": i["url_large"], "url_medium": i["url_medium"],
                         "has_data": bool(i["has_data"]), "web_extra": bool(i.get("web_extra"))} for i in images.get(int(r["id"]), [])],
         }})
@@ -318,7 +318,18 @@ def _prepare_books(raw_books, cfg, c1_labels, c2_labels):
     for r in raw_books:
         price = int(round(r["price"] * 100))
         own = int(round(r["shipping"] * 100)) if r.get("shipping") and r["shipping"] > 0 else cfg["default_shipping_cents"]
-        big = 1 if own > cfg["small_max_cents"] else 0   # groot pakje als de eigen verzendprijs van het boek boven de grens ligt
+        # Verzendklasse: 0 = brievenbus, 1 = pakje (tot 2 kg), 2 = zwaar (2 tot 5 kg). Het verzendformaat van het boek (zoals bij
+        # Boekwinkeltjes) bepaalt het: 1 = brievenbuspakje, 4 = 'groot of zwaar pakket', 2/3 = pakje. Zonder formaat beslist de eigen
+        # verzendprijs van het boek: boven de grens is het een pakje.
+        _fmt = r.get("shipping_format")
+        if _fmt == 4:
+            big = 2
+        elif _fmt == 1:
+            big = 0
+        elif _fmt in (2, 3):
+            big = 1
+        else:
+            big = 1 if own > cfg["small_max_cents"] else 0
         ship = cfg["shipping_rates"]["NL"][big]           # getoonde prijs = tarief voor Nederland
         title = " ".join((r.get("title") or "").split())
         if not title or price <= 0 or (r["amount"] <= 0 and not r.get("sold")):
@@ -376,14 +387,50 @@ def _page_dir(path):
 
 _FILL_TEXT = {  # per taal: (KvK, btw, telefoon, gratis, extra per boek, tarieven-zin, klein, groot, overige landen)
     "nl": ("KvK: {}", "btw-nummer: {}", "Telefoon: {}", "Vanaf {} bestelwaarde is de verzending binnen Nederland gratis. ",
-           ", plus {} per extra boek", "Verzendkosten per bestelling ({klein} / {groot}): {lijst}. ", "klein pakje", "groot pakje", "overige landen"),
+           ", plus {} per extra boek", "Verzendkosten per bestelling ({klein} / {groot} / {zwaar}): {lijst}. ", "klein pakje", "groot pakje", "overige landen"),
     "en": ("Chamber of Commerce (KvK): {}", "VAT no.: {}", "Phone: {}", "From {} order value, shipping within the Netherlands is free. ",
-           ", plus {} per additional book", "Shipping costs per order ({klein} / {groot}): {lijst}. ", "small parcel", "large parcel", "other countries"),
+           ", plus {} per additional book", "Shipping costs per order ({klein} / {groot} / {zwaar}): {lijst}. ", "small parcel", "large parcel", "other countries"),
     "de": ("Handelsregister (KvK): {}", "USt-IdNr.: {}", "Telefon: {}", "Ab {} Bestellwert ist der Versand innerhalb der Niederlande kostenlos. ",
-           ", zuzüglich {} je weiterem Buch", "Versandkosten pro Bestellung ({klein} / {groot}): {lijst}. ", "kleines Paket", "großes Paket", "übrige Länder"),
+           ", zuzüglich {} je weiterem Buch", "Versandkosten pro Bestellung ({klein} / {groot} / {zwaar}): {lijst}. ", "kleines Paket", "großes Paket", "übrige Länder"),
     "fr": ("Chambre de commerce (KvK) : {}", "N° de TVA : {}", "Téléphone : {}", "À partir de {} d'achats, l'envoi aux Pays-Bas est gratuit. ",
-           ", plus {} par livre supplémentaire", "Frais de port par commande ({klein} / {groot}) : {lijst}. ", "petit colis", "grand colis", "autres pays"),
+           ", plus {} par livre supplémentaire", "Frais de port par commande ({klein} / {groot} / {zwaar}) : {lijst}. ", "petit colis", "grand colis", "autres pays"),
 }
+
+
+_TABLE_TEXT = {  # per taal: land, brievenbus, pakje, zwaar, ansichtkaarten, Nederland, andere landen
+    "nl": ("Land", "Brievenbuspakje (tot 1 kg)", "Pakje (tot 2 kg)", "Zwaar pakket (2 tot 5 kg)", "Ansichtkaarten", "Nederland", "Andere landen"),
+    "en": ("Country", "Mailbox parcel (up to 1 kg)", "Parcel (up to 2 kg)", "Heavy parcel (2 to 5 kg)", "Postcards", "Netherlands", "Other countries"),
+    "de": ("Land", "Briefkastenpäckchen (bis 1 kg)", "Paket (bis 2 kg)", "Schweres Paket (2 bis 5 kg)", "Ansichtskarten", "Niederlande", "Andere Länder"),
+    "fr": ("Pays", "Petit colis boîte aux lettres (jusqu'à 1 kg)", "Colis (jusqu'à 2 kg)", "Colis lourd (2 à 5 kg)", "Cartes postales", "Pays-Bas", "Autres pays"),
+}
+
+
+def _shipping_table(cfg, lang):
+    """HTML-tabel met de verzendkosten voor boeken per land en klasse (zelfde tarieven als bij het afrekenen)."""
+    land, brief, pakje, zwaar, *_ = _TABLE_TEXT.get(lang) or _TABLE_TEXT["nl"]
+    rates = cfg["shipping_rates"]
+    rows = []
+    for cc in cfg["countries"]:
+        rate = rates.get(cc) or rates.get("OTHER") or rates.get("NL")
+        if not rate:
+            continue
+        rate = list(rate) + [rate[-1]] * (3 - len(rate))
+        cells = "".join(f'<td class="n">{esc(eur(x, lang))}</td>' for x in rate[:3])
+        rows.append(f"<tr><td>{esc(i18n.country_name(cc, lang))}</td>{cells}</tr>")
+    head = f'<tr><th>{esc(land)}</th><th class="n">{esc(brief)}</th><th class="n">{esc(pakje)}</th><th class="n">{esc(zwaar)}</th></tr>'
+    return f'<table class="rates"><thead>{head}</thead><tbody>{"".join(rows)}</tbody></table>'
+
+
+def _postcard_table(cfg, lang):
+    """HTML-tabel met de verzendkosten voor ansichtkaarten: Nederland en andere landen."""
+    _l, _b, _p, _z, kaart, nl_name, other = _TABLE_TEXT.get(lang) or _TABLE_TEXT["nl"]
+    nl_c, abroad_c = cfg["postcard_shipping_cents"]
+    rows = f'<tr><td>{esc(nl_name)}</td><td class="n">{esc(eur(nl_c, lang))}</td></tr><tr><td>{esc(other)}</td><td class="n">{esc(eur(abroad_c, lang))}</td></tr>'
+    return f'<table class="rates"><thead><tr><th>{esc(land_label(lang))}</th><th class="n">{esc(kaart)}</th></tr></thead><tbody>{rows}</tbody></table>'
+
+
+def land_label(lang):
+    return (_TABLE_TEXT.get(lang) or _TABLE_TEXT["nl"])[0]
 
 
 def _fill(template, cfg, lang="nl"):
@@ -397,18 +444,19 @@ def _fill(template, cfg, lang="nl"):
     items = []
     for c in cfg["countries"]:
         if c in rates:
-            items.append(f"{i18n.country_name(c, lang)}: {eur(rates[c][0], lang)} / {eur(rates[c][1], lang)}")
+            items.append(f"{i18n.country_name(c, lang)}: " + " / ".join(eur(x, lang) for x in rates[c]))
     if "OTHER" in rates and any(c not in rates for c in cfg["countries"]):
         others = ", ".join(i18n.country_name(c, lang) for c in cfg["countries"] if c not in rates)
-        items.append(f"{other_t} ({others}): {eur(rates['OTHER'][0], lang)} / {eur(rates['OTHER'][1], lang)}")
-    abroad = abroad_t.replace("{klein}", small_t).replace("{groot}", large_t).replace("{lijst}", "; ".join(items)) if items else ""
+        items.append(f"{other_t} ({others}): " + " / ".join(eur(x, lang) for x in rates['OTHER']))
+    heavy_t = {"nl": "zwaar pakket (2-5 kg)", "en": "heavy parcel (2-5 kg)", "de": "schweres Paket (2-5 kg)", "fr": "colis lourd (2-5 kg)"}.get(lang, "zwaar pakket (2-5 kg)")
+    abroad = abroad_t.replace("{klein}", small_t).replace("{groot}", large_t).replace("{zwaar}", heavy_t).replace("{lijst}", "; ".join(items)) if items else ""
     values = {
         "naam": cfg["name"] + "<br>", "eigenaar": line(cfg["owner_name"] or cfg["name"]),   # eenmanszaak: alleen de naam van de eigenaar
         "iban": line("IBAN: " + cfg["iban"]) if cfg["iban"] else "", "adres": line(address_for(cfg, lang)),
         "kvk": line(kvk_t.format(cfg["kvk"])) if cfg["kvk"] else "", "btw": line(vat_t.format(cfg["vat"])) if cfg["vat"] else "",
         "telefoon": line(tel_t.format(phone_for(cfg, lang))) if phone_for(cfg, lang) else "", "email": cfg["contact_email"] or "info@example.invalid",
         "landen": ", ".join(i18n.country_name(c, lang) for c in cfg["countries"]), "toeslag": extra, "gratis": free,
-        "buitenland": abroad, "gratisbedrag": eur(cfg["free_shipping_from_cents"], lang) if cfg["free_shipping_from_cents"] else "het gratis-bedrag", "contact": i18n.localize("/contact/", lang),
+        "buitenland": abroad, "tarieventabel": _shipping_table(cfg, lang), "kaartentabel": _postcard_table(cfg, lang), "gratisbedrag": eur(cfg["free_shipping_from_cents"], lang) if cfg["free_shipping_from_cents"] else "het gratis-bedrag", "contact": i18n.localize("/contact/", lang),
     }
     for k, v in values.items():
         template = template.replace("{{" + k + "}}", v)
@@ -490,50 +538,94 @@ def _feed_specs(short):
     return year, pages, binding, ", ".join(rest)
 
 
-def _feed_description(b, loc, year, pages, binding, notes):
-    """Beschrijving voor de feed: de lange tekst als die er is, anders een zin uit de bekende gegevens."""
+_FEED_TEXT = {  # per taal: tweedehands, 'van', uitgegeven in, pagina's (zelfstandig), aantal pagina's, genre, uitgever, woorden voor 'pagina', woord voor 'genre', sectie, kenmerk
+    "nl": ("Tweedehands boek: ", " van ", "Uitgegeven in {}", "{} pagina's", "Aantal pagina's: {}.", "Genre: {}.", "Uitgever: {}.",
+           ("pagina",), "genre", "Boekgegevens", "Aantal pagina's", "Genre"),
+    "en": ("Second-hand book: ", " by ", "Published in {}", "{} pages", "Number of pages: {}.", "Genre: {}.", "Publisher: {}.",
+           ("page",), "genre", "Book details", "Number of pages", "Genre"),
+    "de": ("Gebrauchtes Buch: ", " von ", "Erschienen {}", "{} Seiten", "Seitenzahl: {}.", "Genre: {}.", "Verlag: {}.",
+           ("seite",), "genre", "Buchdaten", "Seitenzahl", "Genre"),
+    "fr": ("Livre d'occasion : ", " de ", "Publié en {}", "{} pages", "Nombre de pages : {}.", "Genre : {}.", "Éditeur : {}.",
+           ("page",), "genre", "Données du livre", "Nombre de pages", "Genre"),
+}
+_FEED_BINDING_TR = {  # vorm uit de Nederlandse Bijzonderheden
+    "en": {"gebonden": "hardcover", "paperback": "paperback", "softcover": "softcover", "pocket": "pocket", "hardcover": "hardcover",
+           "ringband": "ring binder", "spiraalgebonden": "spiral-bound", "luxe editie": "deluxe edition"},
+    "de": {"gebonden": "gebunden", "hardcover": "Hardcover", "paperback": "Taschenbuch", "pocket": "Taschenbuch", "softcover": "Softcover",
+           "ringband": "Ringbuch", "spiraalgebonden": "Spiralbindung", "luxe editie": "Luxusausgabe"},
+    "fr": {"gebonden": "relié", "hardcover": "relié", "paperback": "broché", "pocket": "poche", "softcover": "broché",
+           "ringband": "reliure à anneaux", "spiraalgebonden": "reliure spirale", "luxe editie": "édition de luxe"},
+}
+
+
+def _feed_description(b, loc, year, pages, binding, notes, lang="nl"):
+    """Beschrijving voor de feed (in de taal van de feed): de lange tekst als die er is, anders een zin uit de bekende gegevens."""
+    tx = _FEED_TEXT.get(lang) or _FEED_TEXT["nl"]
+    kop_t, van_t, jaar_t, pag_t, aantal_t, genre_t, uitg_t, pag_woorden, genre_woord, _sec, _kenm, _gen = tx
     long_text = re.sub(r"\s+", " ", loc.get("long") or "").strip()
-    genre = (b.get("category_label") or "").split(" › ")[0].strip()
+    genre = (loc.get("category_label") or b.get("category_label") or "").split(" › ")[0].strip()
     # Google (Merchant Center-advies) wil aantal pagina's en genre in de beschrijvingstekst zelf zien staan
     tail = ""
-    if pages and "pagina" not in long_text.lower():
-        tail += f" Aantal pagina's: {pages}."
-    if genre and "genre" not in long_text.lower():
-        tail += f" Genre: {genre}."
+    if pages and not any(w in long_text.lower() for w in pag_woorden):
+        tail += " " + aantal_t.format(pages)
+    if genre and genre_woord not in long_text.lower():
+        tail += " " + genre_t.format(genre)
     if long_text:
         return (long_text[:4900 - len(tail)] + tail).strip()
-    kop = "Tweedehands boek: " + b["title"] + ((" van " + b["author"]) if b.get("author") else "") + "."
+    kop = kop_t + b["title"] + ((van_t + b["author"]) if b.get("author") else "") + "."
+    if binding and lang in _FEED_BINDING_TR:
+        binding = _FEED_BINDING_TR[lang].get(binding.lower(), binding)
     feiten = [x for x in (
-        f"Uitgegeven in {year}" if year else "",
-        f"{pages} pagina's" if pages else "",
+        jaar_t.format(year) if year else "",
+        pag_t.format(pages) if pages else "",
         binding or "",
     ) if x]
     zin = (" " + ", ".join(feiten) + ".") if feiten else ""
     if genre:
-        zin += f" Genre: {genre}."
+        zin += " " + genre_t.format(genre)
     if b.get("publisher"):
-        zin += f" Uitgever: {b['publisher']}."
+        zin += " " + uitg_t.format(b["publisher"])
     extra = (" " + notes[0].upper() + notes[1:] + ".") if notes and not notes.endswith(".") else (" " + notes if notes else "")
     return re.sub(r"\s+", " ", kop + zin + extra).strip()[:4900]
 
 
-def _feed_shipping(b, cfg):
+def _feed_shipping(b, cfg, countries=None):
     """Verzendregels per land voor de feed ('NL:::4.55 EUR'): zelfde tarieven als op de boekpagina en bij het afrekenen
     (eigen tarief van het land, anders OTHER; klein of groot pakje naar het formaat van het boek)."""
     rates = cfg.get("shipping_rates") or {}
     out = []
-    for cc in cfg.get("countries") or ["NL"]:
+    for cc in (countries or cfg.get("countries") or ["NL"]):
         if cc == "NL":
             cents = b["ship_cents"]
         else:
             rate = rates.get(cc) or rates.get("OTHER") or rates.get("NL")
-            cents = rate[1 if b["big"] else 0] if rate else b["ship_cents"]
+            cents = rate[min(int(b["big"]), len(rate) - 1)] if rate else b["ship_cents"]
         out.append(f"{cc}:::{cents / 100:.2f} EUR")
     return out
 
 
-def _merchant_feed(books, cfg, book_tr, cat_label):
-    """Tab-gescheiden bestand voor Google Merchant Center (alleen boeken met foto; Google eist die)."""
+def _feed_country_langs(cfg):
+    """Welke feedtaal bij welk land hoort: {taal: [landen]}. Standaard NL en BE Nederlands, DE en AT Duits, FR en LU Frans, de rest
+    Engels; WEBSHOP_FEED_LANGS="BE=fr,LU=de" past dat aan. Een taal die de webshop niet heeft, valt terug op Engels (of Nederlands)."""
+    default = {"NL": "nl", "BE": "nl", "DE": "de", "AT": "de", "FR": "fr", "LU": "fr"}
+    for part in (os.environ.get("WEBSHOP_FEED_LANGS") or "").replace(";", ",").split(","):
+        if "=" in part:
+            code, lang = part.split("=", 1)
+            default[code.strip().upper()] = lang.strip().lower()
+    have = set(cfg.get("langs") or ["nl"])
+    out = {}
+    for cc in cfg.get("countries") or ["NL"]:
+        lang = default.get(cc, "en")
+        if lang not in have:
+            lang = "en" if "en" in have else "nl"
+        out.setdefault(lang, []).append(cc)
+    return out
+
+
+def _merchant_feed(books, cfg, book_tr, cat_label, lang="nl", countries=None, report=True):
+    """Tab-gescheiden bestand voor Google Merchant Center (alleen boeken met foto; Google eist die), in één taal en voor de landen
+    van die taal (titel, beschrijving, categorie en link in die taal)."""
+    tx = _FEED_TEXT.get(lang) or _FEED_TEXT["nl"]
     cols = ["id", "title", "description", "link", "image_link", "additional_image_link", "availability", "price", "condition",
             "gtin", "identifier_exists", "author", "product_type", "google_product_category", "shipping", "product_detail"]
 
@@ -541,29 +633,50 @@ def _merchant_feed(books, cfg, book_tr, cat_label):
         return re.sub(r"[\t\r\n]+", " ", str(v if v is not None else "")).strip()
     base = cfg["base_url"]
     lines = ["\t".join(cols)]
+    small_main, small_extra = [], 0   # foto's onder 500x500 (Google eist dat na 31 januari 2027)
     for b in books:
         imgs = b.get("images") or []
         if not imgs:
             continue
-        loc = _book_loc(b, "nl", book_tr, cat_label)
-        year, pages, binding, notes = _feed_specs(loc.get("short"))
+        for n, i in enumerate(imgs[:10]):
+            w, h = i["detail"][1], i["detail"][2]
+            if min(w, h) < 500:
+                if n == 0:
+                    small_main.append((min(w, h), b["id"], b["title"][:50], w, h))
+                else:
+                    small_extra += 1
+        loc = _book_loc(b, lang, book_tr, cat_label)
+        # jaar, pagina's en vorm staan in de Nederlandse Bijzonderheden; die vertaling kan ze onleesbaar maken
+        year, pages, binding, notes = _feed_specs(b.get("short"))
+        if lang != "nl":
+            notes = "" if loc.get("short_fb") else (loc.get("short") or "").strip()
+            if loc.get("long_fb"):   # lange tekst niet vertaald: liever een zin in de taal van de feed dan Nederlandse tekst
+                loc = dict(loc, long="")
         pages = pages or b.get("db_pages")
-        desc = _feed_description(b, loc, year, pages, binding, notes)
-        genre = (b["category_label"].split(" › ")[0]).replace(",", ";")
-        details = ([f"Boekgegevens:Aantal pagina's:{pages}"] if pages else []) + ([f"Boekgegevens:Genre:{genre}"] if genre else [])
+        desc = _feed_description(b, loc, year, pages, binding, notes, lang)
+        cat_text = loc.get("category_label") or b["category_label"]
+        genre = (cat_text.split(" › ")[0]).replace(",", ";")
+        details = ([f"{tx[9]}:{tx[10]}:{pages}"] if pages else []) + ([f"{tx[9]}:{tx[11]}:{genre}"] if genre else [])
         isbn = re.sub(r"\D", "", b.get("isbn") or "")
         gtin = isbn if len(isbn) == 13 else ""
         row = {
-            "id": b["id"], "title": b["title"][:150], "description": desc, "link": base + b["path"],
+            "id": b["id"], "title": b["title"][:150], "description": desc, "link": base + i18n.localize(b["path"], lang),
             "image_link": base + imgs[0]["detail"][0],
             "additional_image_link": ",".join(base + i["detail"][0] for i in imgs[1:10]),
             "availability": "in_stock", "price": f"{b['price_cents'] / 100:.2f} EUR", "condition": "used",
             "gtin": gtin, "identifier_exists": "yes" if gtin else "no", "author": b.get("author") or "",
-            "product_type": b["category_label"].replace(" › ", " > "), "google_product_category": "784",
-            "shipping": ",".join(_feed_shipping(b, cfg)),
+            "product_type": cat_text.replace(" › ", " > "), "google_product_category": "784",
+            "shipping": ",".join(_feed_shipping(b, cfg, countries)),
             "product_detail": ",".join(details),
         }
         lines.append("\t".join(cell(row[c]) for c in cols))
+    if report and (small_main or small_extra):
+        print(f"Feed (zoals Google de foto's ziet, dus de verkleinde webshopversie van max {DETAIL_PX} px): {len(small_main)} boeken met een "
+              f"hoofdfoto waarvan een zijde onder 500 px ligt, {small_extra} extra foto's. Google eist 500x500 vanaf 31 januari 2027.")
+        for _m, bid, title, w, h in sorted(small_main)[:60]:
+            print(f"  boek {bid}: {w}x{h}  {title}")
+        if len(small_main) > 60:
+            print(f"  ... en nog {len(small_main) - 60} boeken")
     return "\n".join(lines) + "\n"
 
 
@@ -933,6 +1046,21 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
         if b["c2_slug"]:
             s = c["subs"].setdefault(b["c2_slug"], {"label": b["c2_label"], "slug": b["c2_slug"], "books": []})
             s["books"].append(b)
+    # Boeken met een C in de locatie staan óók onder Topografie > China, naast hun eigen categorie (Geschiedenis, Romans, ...).
+    _t1 = "topografie"
+    _t_label = c1_labels.get(_t1, "Topografie")
+    _china_label = (c2_labels.get(_t1) or {}).get("china", "China")
+    _t_node = tree.setdefault(slugify(_t_label), {"label": _t_label, "slug": slugify(_t_label), "books": [], "subs": {}})
+    _china = _t_node["subs"].setdefault(slugify(_china_label), {"label": _china_label, "slug": slugify(_china_label), "books": []})
+    _china_ids = {b["id"] for b in _china["books"]}
+    _extra = [b for b in books if b.get("china_loc") and b["id"] not in _china_ids]
+    _china["books"].extend(_extra)
+    _china["books"].sort(key=lambda b: b["seq"])
+    log(f"China-locatie (C): {len(_extra)} boeken staan ook onder Topografie > {_china_label}.")
+    if not _china["books"]:
+        del _t_node["subs"][slugify(_china_label)]
+        if not _t_node["subs"] and not _t_node["books"]:
+            del tree[slugify(_t_label)]
     top = sorted(tree.values(), key=lambda c: c["label"].lower())
     # opzoektabel voor 'Kijk ook in': 'hoofd' of 'hoofd > sub' (kleine letters) -> (hoofdlabel, sublabel of None, pad)
     cat_ref = {}
@@ -1104,7 +1232,11 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
         _write(out_dir, "404.html", sites_by_lang["nl"].not_found(sites_by_lang))
 
     # ---- productfeed voor Google Merchant Center (Nederlandse pagina's, verzending naar Nederland)
-    _write(out_dir, "feed.txt", _merchant_feed(books, cfg, book_tr, cat_label))
+    # Eén feed per taal: feed.txt (Nederlands), feed.de.txt, feed.fr.txt, feed.en.txt, elk met de landen die bij die taal horen.
+    for _i, (_flang, _fcountries) in enumerate(sorted(_feed_country_langs(cfg).items(), key=lambda kv: (kv[0] != "nl", kv[0]))):
+        _name = "feed.txt" if _flang == "nl" else f"feed.{_flang}.txt"
+        _write(out_dir, _name, _merchant_feed(books, cfg, book_tr, cat_label, _flang, _fcountries, report=(_i == 0)))
+        log(f"Productfeed {_name}: taal {_flang}, landen {', '.join(_fcountries)}.")
 
     # ---- sitemap, robots, htaccess
     base_url = cfg["base_url"]
