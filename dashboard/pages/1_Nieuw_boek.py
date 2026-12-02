@@ -475,7 +475,7 @@ if isbn_is_valid and (st.session_state.get("new_book_prefilled_isbn") != ean
         if _est:
             st.session_state[k("weight_g")] = _est
             st.session_state[k("weight_est_value")] = _est
-            st.session_state[k("shipping_class")] = shipping_format_for_weight(_est) or 3
+            st.session_state[k("shipping_class")] = max(shipping_format_for_weight(_est) or 3, 3)   # schatting verlaagt nooit
 
     st.session_state["new_book_prefilled_isbn"] = ean
     st.session_state["new_book_prefilled_lang"] = current_language()
