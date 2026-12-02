@@ -565,6 +565,7 @@ FIELD_LABELS = {
     "width_cm": "Breedte (cm)",
     "thickness_cm": "Dikte (cm)",
     "weight_g": "Gewicht (g)",
+    "weight_estimated": "Gewicht geschat",
 }
 
 
@@ -1212,6 +1213,7 @@ EDITABLE_BOOK_FIELDS = [
     "width_cm",
     "thickness_cm",
     "weight_g",
+    "weight_estimated",
 ]
 
 
@@ -1330,6 +1332,7 @@ def _ensure_weight_column(cur):
         )
         if cur.fetchone() is None:
             cur.execute("ALTER TABLE books ADD COLUMN IF NOT EXISTS weight_g INTEGER")
+        cur.execute("ALTER TABLE books ADD COLUMN IF NOT EXISTS weight_estimated BOOLEAN")
         _WEIGHT_COLUMN_CHECKED = True
 
 
@@ -1390,7 +1393,7 @@ def save_book_edits(book_id, fields, user_short_name=None, previous_values=None)
                 set_clause += (", bol_restock = CASE WHEN COALESCE(books.amount, 0) <= 0 AND COALESCE(%(amount)s, 0) > 0 "
                                "THEN TRUE ELSE COALESCE(books.bol_restock, FALSE) END")
             # Het gewicht is alleen voor onszelf (Boekwinkeltjes kent het niet): daarvoor hoeft niets te worden doorgestuurd.
-            push_sql = "" if set(db_fields) <= {"weight_g"} else ", pending_push = TRUE"
+            push_sql = "" if set(db_fields) <= {"weight_g", "weight_estimated"} else ", pending_push = TRUE"
             cur.execute(
                 f"""
                 UPDATE books
@@ -2684,6 +2687,47 @@ def parse_weight_to_grams(value, unit=None):
     return grams if WEIGHT_PLAUSIBLE_G[0] <= grams <= WEIGHT_PLAUSIBLE_G[1] else None
 
 
+PAPER_G_PER_M2 = 90
+_SHEET_M2 = {"A5": 0.148 * 0.210, "A4": 0.210 * 0.297}
+_COVER_G_A5 = {"paperback": 40, "gebonden": 225}   # omslag: paperback 40 g, gebonden 225 g (A5); A4 naar verhouding van de oppervlakte
+_PAGES_RE = re.compile(r"(\d{1,5})\s*(?:pp|pag|pagina'?s|blz)\b\.?", re.I)
+_HARD_RE = re.compile(r"\b(gebonden|hardcover|hardback)\b", re.I)
+_SOFT_RE = re.compile(r"\b(paperback|softcover|pocket)\b", re.I)
+
+
+def parse_pages_binding(short_description, pages_value=None):
+    """(aantal pagina's of None, 'paperback' / 'gebonden' of None) uit Bijzonderheden ('2019, 300pp, gebonden'); pages_value is een
+    al bekend aantal (bijv. uit Bol of books.pages) en gaat voor."""
+    text = str(short_description or "")
+    pages = None
+    try:
+        if pages_value and int(float(str(pages_value))) > 0:
+            pages = int(float(str(pages_value)))
+    except (TypeError, ValueError):
+        pages = None
+    if pages is None:
+        m = _PAGES_RE.search(text)
+        pages = int(m.group(1)) if m else None
+    kind = "gebonden" if _HARD_RE.search(text) else ("paperback" if _SOFT_RE.search(text) else None)
+    return pages, kind
+
+
+def estimate_weight_g(pages, kind, big=False):
+    """
+    Geschat gewicht in gram uit pagina's en vorm: papier van 90 g/m², een blad is twee pagina's, formaat A5 voor een busstuk
+    en A4 voor een groter boek, plus de omslag (paperback 40 g, gebonden 225 g bij A5; bij A4 naar verhouding van de oppervlakte).
+    None als pagina's of vorm ontbreken of de uitkomst onwaarschijnlijk is.
+    """
+    if not pages or kind not in _COVER_G_A5 or pages <= 0 or pages > 5000:
+        return None
+    size = "A4" if big else "A5"
+    area = _SHEET_M2[size]
+    paper = (pages / 2.0) * area * PAPER_G_PER_M2
+    cover = _COVER_G_A5[kind] * (area / _SHEET_M2["A5"])
+    grams = int(round(paper + cover))
+    return grams if WEIGHT_PLAUSIBLE_G[0] <= grams <= WEIGHT_PLAUSIBLE_G[1] else None
+
+
 @st.cache_data(ttl=300, max_entries=3)
 def get_packaging_weights():
     """(gewicht envelop brievenbuspakje, gewicht doos/envelop pakje) in gram; instelbaar op 'Hulp en instellingen'."""
@@ -2850,8 +2894,6 @@ def lookup_book_metadata_external(isbn):
             result["prices"] = isbndb_data["prices"]
         if isbndb_data.get("subjects"):
             result["subjects"] = isbndb_data["subjects"]
-        if isbndb_data.get("weight_g"):
-            result["weight_g"] = isbndb_data["weight_g"]
         if isbndb_data.get("dimensions_raw"):
             result["_isbndb_dimension_candidates"] = _parse_combined_dimensions_string(
                 isbndb_data["dimensions_raw"]
@@ -3429,8 +3471,6 @@ def autofill_book_fields_from_isbn(isbn):
                 pass
 
     if metadata:
-        if metadata.get("weight_g"):
-            fields["weight_g"] = metadata["weight_g"]
         if metadata.get("title") and "title" not in fields:
             fields["title"] = metadata["title"]
         if metadata.get("author") and "author" not in fields:
@@ -3456,12 +3496,12 @@ def autofill_book_fields_from_isbn(isbn):
     if (
         not fields.get("title") or not fields.get("author") or not publisher_candidate
         or not fields.get("long_description") or not fields.get("short_description")
-        or not (metadata or {}).get("weight_g")
+        or not fields.get("weight_g") or (metadata or {}).get("weight_g")   # gewicht: Bol gaat voor Open Library
     ):
         bol_product = lookup_bol_catalog_product(isbn)
         if bol_product:
             if bol_product.get("weight_g") and not (metadata or {}).get("weight_g"):
-                fields["weight_g"] = bol_product["weight_g"]
+                pass
             if bol_product.get("title") and not fields.get("title"):
                 fields["title"] = bol_product["title"]
             if bol_product.get("author") and not fields.get("author"):
@@ -3537,6 +3577,19 @@ def autofill_book_fields_from_isbn(isbn):
         # via save_uploaded_images(), zodat de gevonden omslagfoto ook meekomt.
         fields["_cover_bytes"] = metadata["cover_bytes"]
         fields["_cover_content_type"] = metadata.get("cover_content_type", "image/jpeg")
+
+    # Gewicht: Bol eerst, dan Open Library (ISBNdb telt niet mee). Lukt dat niet, dan een schatting uit pagina's en vorm.
+    _bol_w = (bol_product or {}).get("weight_g")
+    _ol_w = (metadata or {}).get("weight_g")
+    if _bol_w or _ol_w:
+        fields["weight_g"] = _bol_w or _ol_w
+        fields["weight_estimated"] = False
+    else:
+        _pages, _kind = parse_pages_binding(fields.get("short_description"), (bol_product or {}).get("pages"))
+        _est = estimate_weight_g(_pages, _kind, big=False)   # een nieuw boek begint als busstuk (A5)
+        if _est:
+            fields["weight_g"] = _est
+            fields["weight_estimated"] = True
 
     # Afmetingen worden niet meer ingeschat (te onbetrouwbaar): de verzendkosten zijn
     # altijd 'onbekend' = het hoogste van de twee ingestelde bedragen (zie determine_busstuk).

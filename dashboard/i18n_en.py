@@ -805,3 +805,8 @@ EN.update({
     '✉️ Envelop brievenbuspakje (g)': '✉️ Mailbox parcel envelope (g)',
     '📦 Doos of envelop pakje (g)': '📦 Box or envelope for parcel (g)',
 })
+
+EN.update({
+    '(geschat)': '(estimated)',
+    "Dit gewicht is geschat uit pagina's en vorm.": 'This weight is estimated from pages and binding.',
+})
