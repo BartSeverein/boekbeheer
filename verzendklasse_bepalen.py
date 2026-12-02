@@ -9,7 +9,9 @@ De verpakkingsgewichten en verzendbedragen komen uit de instellingen op 'Hulp en
 
 Regels
 - Boek met gevonden of zelf ingevuld gewicht (books.weight_g > 0): de klasse volgt het gewicht, omhoog en omlaag. Naar de
-  brievenbus gaat alleen een boek tot 600 g (daarboven is de dikte te onzeker, max 3,2 cm): zwaardere boeken blijven in klasse 3.
+  brievenbus gaat een boek op grond van het gewicht alleen tot 600 g (dikte, max 3,2 cm). Tussen 600 g en het gewicht waarbij
+  boek + envelop boven 1 kg komt, beslist het gewicht niets: de klasse blijft zoals hij is (een boek in de brievenbus blijft dus
+  daar, een boek in klasse 3 gaat er niet naartoe).
 - Boek met geschat gewicht (books.weight_estimated): de klasse gaat alleen omhoog, nooit omlaag; een schatting is te onzeker
   om een boek naar de brievenbus te verlagen.
 - Boek zonder gewicht: de klasse blijft zoals hij is. Heeft het nog geen verzendformaat, dan volgt dat uit het verzendbedrag
@@ -107,7 +109,14 @@ def main():
         cur_class, derived = class_of(b["shipping_format"], b["shipping_cost"], brief, pakket, heavy)
         w = b["weight_g"] or 0
         if w > 0:
-            new = 4 if w + pack_parcel >= 2000 else (3 if (w + pack_mail > 1000 or w > MAX_BOEK_BRIEVENBUS_G) else 1)
+            if w + pack_parcel >= 2000:
+                new = 4
+            elif w + pack_mail > 1000:
+                new = 3
+            elif w > MAX_BOEK_BRIEVENBUS_G:   # 600 g tot net onder 1 kg: het gewicht beslist niets, de klasse blijft (4 wordt 3)
+                new = 3 if cur_class == 4 else cur_class
+            else:
+                new = 1
             if b["weight_estimated"] and new < cur_class:
                 new = cur_class   # geschat gewicht verlaagt nooit
                 stats["geschat, niet verlaagd"] += 1
