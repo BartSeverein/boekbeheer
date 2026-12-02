@@ -101,14 +101,13 @@ st.markdown(t('Het Boek- en kaartbeheersysteem is © 2026, Severein Services'))
 # ---------- Verzendkosten Boekwinkeltjes ----------
 
 st.divider()
-st.header(t('Verzendkosten Boekwinkeltjes'))
+st.header(t('Verzendkosten'))
 st.caption(
-    t('De verzendkosten die je klanten betalen. Bij een nieuw boek stelt de app het hoogste van de twee bedragen voor; je kunt dat bij het boek zelf aanpassen. Past de vervoerder zijn prijzen aan, dan kun je dat hier doen. De nieuwe bedragen gelden voor boeken die je vanaf nu invoert; boeken die al zijn opgeslagen houden hun eigen verzendkosten.')
+    t('De verzendkosten die je klanten in Nederland betalen: briefpost voor boeken die door de brievenbus kunnen, pakketpost voor alle andere boeken (in Nederland kost een pakket tot 10 kg hetzelfde). Welk bedrag een boek krijgt volgt uit zijn verzendklasse, die het gewicht bepaalt. De tarieven voor het buitenland, ook voor zware pakketten, staan in de instelling van de webshop. Past de vervoerder zijn prijzen aan, dan kun je dat hier doen. De nieuwe bedragen gelden voor boeken waarvan de klasse vanaf nu wordt bepaald; boeken die al zijn opgeslagen houden hun eigen verzendkosten.')
 )
 
 current_briefpost, current_pakketpost = get_shipping_costs()
-current_zwaar = get_heavy_shipping_cost() or 0.0
-shipping_col1, shipping_col2, shipping_col3 = st.columns(3)
+shipping_col1, shipping_col2 = st.columns(2)
 with shipping_col1:
     shipping_briefpost = st.number_input(
         t('✉️ Briefpost (€)'), min_value=0.0, value=current_briefpost, step=0.05, format="%.2f",
@@ -119,11 +118,6 @@ with shipping_col2:
         t('📦 Pakketpost (€)'), min_value=0.0, value=current_pakketpost, step=0.05, format="%.2f",
         key="shipping_pakketpost",
     )
-with shipping_col3:
-    shipping_zwaar = st.number_input(
-        t('🏋️ Zwaar pakket, 2 kg of meer (€)'), min_value=0.0, value=current_zwaar, step=0.05, format="%.2f",
-        key="shipping_zwaar", help=t('Leeg laten (0) als je geen aparte klasse voor zware pakketten gebruikt.'),
-    )
 
 if st.button(t('Opslaan'), type="primary", key="save_shipping_costs"):
     if shipping_briefpost <= 0 or shipping_pakketpost <= 0:
@@ -131,12 +125,8 @@ if st.button(t('Opslaan'), type="primary", key="save_shipping_costs"):
     else:
         set_setting("bw_shipping_briefpost", f"{shipping_briefpost:.2f}")
         set_setting("bw_shipping_pakketpost", f"{shipping_pakketpost:.2f}")
-        set_setting("bw_shipping_zwaar", f"{shipping_zwaar:.2f}" if shipping_zwaar > 0 else "")
-        get_heavy_shipping_cost.clear()
         get_shipping_costs.clear()  # zodat de andere pagina's meteen met de nieuwe bedragen werken
         st.success(t('Opgeslagen.'))
-        if shipping_zwaar > 0 and shipping_zwaar <= shipping_pakketpost:
-            st.warning(t('Let op: het bedrag voor een zwaar pakket moet hoger zijn dan dat voor pakketpost, anders kan de app ze niet uit elkaar houden.'))
         if shipping_briefpost > shipping_pakketpost:
             st.warning(t('Let op: briefpost is nu duurder dan pakketpost. Klopt dat? Zo niet, dan staan ze mogelijk verwisseld.'))
 
