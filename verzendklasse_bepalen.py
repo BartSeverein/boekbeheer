@@ -2,13 +2,14 @@
 verzendklasse_bepalen.py — deelt alle bestaande boeken in een van de drie verzendklassen in, op basis van het gewicht plus verpakking.
 
 Klassen (opgeslagen als books.shipping_format, het Boekwinkeltjes-verzendformaat):
-    1 = kan door de brievenbus (gewicht + envelop <= 1 kg)
+    1 = kan door de brievenbus (boek tot 600 g en gewicht + envelop <= 1 kg)
     3 = kan niet door de brievenbus, onder 2 kg
     4 = kan niet door de brievenbus, zwaarder (gewicht + verpakking >= 2 kg)
 De verpakkingsgewichten en verzendbedragen komen uit de instellingen op 'Hulp en instellingen'.
 
 Regels
-- Boek met gevonden of zelf ingevuld gewicht (books.weight_g > 0): de klasse volgt het gewicht, omhoog en omlaag.
+- Boek met gevonden of zelf ingevuld gewicht (books.weight_g > 0): de klasse volgt het gewicht, omhoog en omlaag. Naar de
+  brievenbus gaat alleen een boek tot 600 g (daarboven is de dikte te onzeker, max 3,2 cm): zwaardere boeken blijven in klasse 3.
 - Boek met geschat gewicht (books.weight_estimated): de klasse gaat alleen omhoog, nooit omlaag; een schatting is te onzeker
   om een boek naar de brievenbus te verlagen.
 - Boek zonder gewicht: de klasse blijft zoals hij is. Heeft het nog geen verzendformaat, dan volgt dat uit het verzendbedrag
@@ -27,6 +28,7 @@ import argparse
 
 from db import get_connection
 
+MAX_BOEK_BRIEVENBUS_G = 600   # alleen boeken tot dit gewicht gaan op grond van het gewicht naar de brievenbus (dikte: max 3,2 cm)
 LABEL = {1: "brievenbus", 3: "pakket <2kg", 4: "zwaar"}
 
 
@@ -105,7 +107,7 @@ def main():
         cur_class, derived = class_of(b["shipping_format"], b["shipping_cost"], brief, pakket, heavy)
         w = b["weight_g"] or 0
         if w > 0:
-            new = 4 if w + pack_parcel >= 2000 else (3 if w + pack_mail > 1000 else 1)
+            new = 4 if w + pack_parcel >= 2000 else (3 if (w + pack_mail > 1000 or w > MAX_BOEK_BRIEVENBUS_G) else 1)
             if b["weight_estimated"] and new < cur_class:
                 new = cur_class   # geschat gewicht verlaagt nooit
                 stats["geschat, niet verlaagd"] += 1
