@@ -787,3 +787,21 @@ EN.update({
 EN.update({
     "Upload een tekstbestand met ISBN's.": "Upload a text file with ISBNs.",
 })
+
+EN.update({
+    '🏋️ Zwaar pakket, 2 kg of meer (€)': '🏋️ Heavy parcel, 2 kg or more (€)',
+    'Leeg laten (0) als je geen aparte klasse voor zware pakketten gebruikt.': 'Leave empty (0) if you do not use a separate class for heavy parcels.',
+    'Let op: het bedrag voor een zwaar pakket moet hoger zijn dan dat voor pakketpost, anders kan de app ze niet uit elkaar houden.': 'Note: the amount for a heavy parcel must be higher than the one for parcel post, otherwise the app cannot tell them apart.',
+})
+
+EN.update({
+    '**Gewicht:** {0}': '**Weight:** {0}',
+    'Onbekend': 'Unknown',
+    'Gewicht van het boek (gram, 0 = onbekend)': 'Weight of the book (grams, 0 = unknown)',
+    'De verzendkosten zijn verhoogd van €{0} naar €{1}, want bij {2} g (met verpakking) hoort een hogere verzendklasse.': 'Shipping cost raised from €{0} to €{1}, because {2} g (with packaging) needs a higher shipping class.',
+    '⚖️ Verzendkosten te laag voor het gewicht': '⚖️ Shipping cost too low for the weight',
+    'Gewicht van de verpakking': 'Packaging weight',
+    'Het gewicht van een boek is zonder verpakking. Dit komt erbij om de verzendklasse te bepalen: boek + envelop voor een brievenbuspakje (max 1 kg), boek + doos of envelop voor een pakje (vanaf 2 kg is het een zwaar pakket).': 'A book\'s weight excludes packaging. This is added to determine the shipping class: book + envelope for a mailbox parcel (max 1 kg), book + box or envelope for a parcel (from 2 kg it is a heavy parcel).',
+    '✉️ Envelop brievenbuspakje (g)': '✉️ Mailbox parcel envelope (g)',
+    '📦 Doos of envelop pakje (g)': '📦 Box or envelope for parcel (g)',
+})

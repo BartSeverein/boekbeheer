@@ -564,6 +564,7 @@ FIELD_LABELS = {
     "length_cm": "Lengte (cm)",
     "width_cm": "Breedte (cm)",
     "thickness_cm": "Dikte (cm)",
+    "weight_g": "Gewicht (g)",
 }
 
 
@@ -1210,6 +1211,7 @@ EDITABLE_BOOK_FIELDS = [
     "length_cm",
     "width_cm",
     "thickness_cm",
+    "weight_g",
 ]
 
 
@@ -1249,6 +1251,9 @@ def shipping_format_for_new_cost(cost, briefpost, pakketpost):
         cost = round(float(cost), 2)
     except (TypeError, ValueError):
         return None
+    heavy = get_heavy_shipping_cost()
+    if heavy and cost == heavy and heavy != round(float(pakketpost), 2):
+        return 4   # Groot of zwaar pakket
     if cost == round(float(pakketpost), 2):
         return 3
     if cost <= round(float(briefpost), 2):
@@ -1312,6 +1317,22 @@ def _ensure_shipping_format_column(cur):
         _SHIPPING_FORMAT_COLUMN_CHECKED = True
 
 
+_WEIGHT_COLUMN_CHECKED = False
+
+
+def _ensure_weight_column(cur):
+    """Zorgt dat books.weight_g bestaat (één keer per programma-run); zie ook boeken_gewicht.sql."""
+    global _WEIGHT_COLUMN_CHECKED
+    if not _WEIGHT_COLUMN_CHECKED:
+        cur.execute(
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = 'books' AND column_name = 'weight_g'"
+        )
+        if cur.fetchone() is None:
+            cur.execute("ALTER TABLE books ADD COLUMN IF NOT EXISTS weight_g INTEGER")
+        _WEIGHT_COLUMN_CHECKED = True
+
+
 def save_book_edits(book_id, fields, user_short_name=None, previous_values=None):
     """
     Slaat handmatige wijzigingen aan een bestaand boek op in Supabase en zet
@@ -1330,6 +1351,8 @@ def save_book_edits(book_id, fields, user_short_name=None, previous_values=None)
     try:
         with conn.cursor() as cur:
             _ensure_shipping_format_column(cur)
+            if "weight_g" in fields:
+                _ensure_weight_column(cur)
             cols = list(fields.keys())
             if previous_values is not None:
                 current_values = {col: previous_values.get(col) for col in cols}
@@ -1366,10 +1389,12 @@ def save_book_edits(book_id, fields, user_short_name=None, previous_values=None)
                 _ensure_bol_restock_column(cur)
                 set_clause += (", bol_restock = CASE WHEN COALESCE(books.amount, 0) <= 0 AND COALESCE(%(amount)s, 0) > 0 "
                                "THEN TRUE ELSE COALESCE(books.bol_restock, FALSE) END")
+            # Het gewicht is alleen voor onszelf (Boekwinkeltjes kent het niet): daarvoor hoeft niets te worden doorgestuurd.
+            push_sql = "" if set(db_fields) <= {"weight_g"} else ", pending_push = TRUE"
             cur.execute(
                 f"""
                 UPDATE books
-                SET {set_clause}, pending_push = TRUE, local_updated_at = %(now)s
+                SET {set_clause}{push_sql}, local_updated_at = %(now)s
                 WHERE id = %(id)s
                 """,
                 {**db_fields, "now": pd.Timestamp.utcnow(), "id": int(book_id)},
@@ -1405,6 +1430,8 @@ def create_new_book_draft(fields, user_short_name=None):
         with conn.cursor() as cur:
             if "shipping_format" in fields:
                 _ensure_shipping_format_column(cur)
+            if "weight_g" in fields:
+                _ensure_weight_column(cur)
             cur.execute("SELECT COALESCE(MIN(id), 0) FROM books")
             row = cur.fetchone()
             lowest = row[0] if row else 0
@@ -2357,6 +2384,15 @@ def lookup_isbndb(isbn):
         result["binding"] = book["binding"]
     if book.get("dimensions"):
         result["dimensions_raw"] = book["dimensions"]
+    # Gewicht: eerst het gestructureerde veld ({"weight": {"unit": "pounds", "value": 1.1}}), anders uit de tekst 'Weight: 1.1 Pounds'
+    _w = (book.get("dimensions_structured") or {}).get("weight") if isinstance(book.get("dimensions_structured"), dict) else None
+    _weight_g = parse_weight_to_grams(_w.get("value"), _w.get("unit")) if isinstance(_w, dict) else None
+    if _weight_g is None and book.get("dimensions") and "weight" in str(book["dimensions"]).lower():
+        _weight_g = parse_weight_to_grams(book["dimensions"])
+    if _weight_g is None and book.get("weight"):
+        _weight_g = parse_weight_to_grams(book["weight"])
+    if _weight_g:
+        result["weight_g"] = _weight_g
     date_published = book.get("date_published")
     if date_published:
         year_match = re.search(r"\d{4}", str(date_published))
@@ -2581,10 +2617,112 @@ def shipping_amount_label(amount):
     return f"{amount:.2f}".replace(".", ",")
 
 
+@st.cache_data(ttl=300, max_entries=3)
+def get_heavy_shipping_cost():
+    """
+    De verzendkosten voor een zwaar pakket (2 kg of zwaarder), in euro's, of None als dat niet is ingesteld
+    ('Hulp en instellingen'). Een boek met dit bedrag krijgt bij Boekwinkeltjes het verzendformaat 'Groot of zwaar pakket' (4)
+    en in de webshop het tarief voor zware pakketten.
+    """
+    try:
+        value = float(str(get_setting("bw_shipping_zwaar", "")).replace(",", "."))
+    except ValueError:
+        return None
+    return round(value, 2) if 0 < value < 1000 else None
+
+
 def shipping_options_labels(briefpost_eur, pakketpost_eur):
-    """De keuzelijst voor de verzendkosten: 'Vrije invoer' plus de twee ingestelde bedragen, van laag naar hoog."""
-    amounts = sorted({round(briefpost_eur, 2), round(pakketpost_eur, 2)})
-    return ["Vrije invoer"] + [shipping_amount_label(amount) for amount in amounts]
+    """De keuzelijst voor de verzendkosten: 'Vrije invoer' plus de ingestelde bedragen (brief, pakket en eventueel zwaar), van laag naar hoog."""
+    amounts = {round(briefpost_eur, 2), round(pakketpost_eur, 2)}
+    heavy = get_heavy_shipping_cost()
+    if heavy:
+        amounts.add(heavy)
+    return ["Vrije invoer"] + [shipping_amount_label(amount) for amount in sorted(amounts)]
+
+
+# ---------- Gewicht van een boek en de verzendklasse die daarbij hoort ----------
+
+WEIGHT_PLAUSIBLE_G = (20, 10000)   # buiten dit bereik is een gevonden gewicht vrijwel zeker onzin (eenheid fout of verkeerd veld)
+PACKAGING_DEFAULT_MAIL_G = 70       # envelop voor een brievenbuspakje
+PACKAGING_DEFAULT_PARCEL_G = 150    # doos of envelop voor een pakje
+MAILBOX_MAX_G = 1000                # een brievenbuspakje weegt hooguit 1 kg
+PARCEL_MAX_G = 2000                 # vanaf 2 kg is het een zwaar pakket
+
+_WEIGHT_UNITS = (
+    ("kilogram", 1000.0), ("kilo", 1000.0), ("kg", 1000.0), ("gram", 1.0), ("grams", 1.0), ("gr", 1.0), ("g", 1.0),
+    ("pounds", 453.592), ("pound", 453.592), ("lbs", 453.592), ("lb", 453.592), ("ounces", 28.3495), ("ounce", 28.3495), ("oz", 28.3495),
+)
+
+
+def parse_weight_to_grams(value, unit=None):
+    """
+    Zet een gewicht uit een externe bron om naar hele grammen. Herkent '1.1 Pounds', '12 ounces', '500 g', '0,5 kg',
+    'Weight: 1.1 Pounds' en een kaal getal met een eenheid in 'unit'. Een kaal getal zonder eenheid: tot 10 geldt als kilo,
+    anders als gram. Buiten WEIGHT_PLAUSIBLE_G geeft None.
+    """
+    if value is None:
+        return None
+    text = str(value).strip().lower().replace(",", ".")
+    if unit:
+        text = f"{text} {str(unit).strip().lower()}"
+    m = re.search(r"weight\W*([\d.]+)\s*([a-z]+)?", text) or re.search(r"([\d.]+)\s*([a-z]+)?", text)
+    if not m:
+        return None
+    try:
+        number = float(m.group(1).rstrip("."))
+    except ValueError:
+        return None
+    word = (m.group(2) or "").strip()
+    factor = None
+    for name, f in _WEIGHT_UNITS:
+        if word == name:
+            factor = f
+            break
+    if factor is None:
+        factor = 1000.0 if number < 10 else 1.0
+    grams = int(round(number * factor))
+    return grams if WEIGHT_PLAUSIBLE_G[0] <= grams <= WEIGHT_PLAUSIBLE_G[1] else None
+
+
+@st.cache_data(ttl=300, max_entries=3)
+def get_packaging_weights():
+    """(gewicht envelop brievenbuspakje, gewicht doos/envelop pakje) in gram; instelbaar op 'Hulp en instellingen'."""
+    def _g(key, default):
+        try:
+            v = int(float(str(get_setting(key, "")).replace(",", ".")))
+        except ValueError:
+            return default
+        return v if 0 <= v < 5000 else default
+    return _g("weight_pack_mail_g", PACKAGING_DEFAULT_MAIL_G), _g("weight_pack_parcel_g", PACKAGING_DEFAULT_PARCEL_G)
+
+
+def shipping_class_for_weight(weight_g):
+    """
+    De verzendklasse die het gewicht MINIMAAL vraagt: 'heavy' (zwaar pakket, 2 kg of meer inclusief verpakking), 'parcel'
+    (past met verpakking niet meer in een brievenbuspakje van 1 kg) of None (onbekend of licht: het gewicht dwingt niets af).
+    Het gewicht verhoogt de klasse alleen, het verlaagt hem nooit: de dikte (3,2 cm voor de brievenbus) kennen we niet altijd.
+    """
+    try:
+        w = int(weight_g or 0)
+    except (TypeError, ValueError):
+        return None
+    if w <= 0:
+        return None
+    pack_mail, pack_parcel = get_packaging_weights()
+    if w + pack_parcel >= PARCEL_MAX_G:
+        return "heavy"
+    if w + pack_mail > MAILBOX_MAX_G:
+        return "parcel"
+    return None
+
+
+def shipping_cost_for_class(cls, briefpost_eur, pakketpost_eur):
+    """Het verzendbedrag van een klasse uit shipping_class_for_weight: 'heavy' alleen als dat bedrag is ingesteld, anders pakketpost."""
+    if cls == "heavy":
+        return get_heavy_shipping_cost() or pakketpost_eur
+    if cls == "parcel":
+        return pakketpost_eur
+    return None
 
 
 def determine_busstuk(length_cm, thickness_cm, briefpost_eur, pakketpost_eur):
@@ -2712,6 +2850,8 @@ def lookup_book_metadata_external(isbn):
             result["prices"] = isbndb_data["prices"]
         if isbndb_data.get("subjects"):
             result["subjects"] = isbndb_data["subjects"]
+        if isbndb_data.get("weight_g"):
+            result["weight_g"] = isbndb_data["weight_g"]
         if isbndb_data.get("dimensions_raw"):
             result["_isbndb_dimension_candidates"] = _parse_combined_dimensions_string(
                 isbndb_data["dimensions_raw"]
@@ -2781,6 +2921,21 @@ def lookup_book_metadata_external(isbn):
         if placeholders:
             result["cover_rejected"] = placeholders
 
+    if "weight_g" not in result:
+        try:
+            resp = requests.get(
+                "https://openlibrary.org/api/books",
+                params={"bibkeys": f"ISBN:{isbn}", "format": "json", "jscmd": "data"},
+                timeout=10,
+            )
+            if resp.ok:
+                _ol = (resp.json() or {}).get(f"ISBN:{isbn}") or {}
+                _ol_weight = parse_weight_to_grams(_ol.get("weight")) if _ol.get("weight") else None
+                if _ol_weight:
+                    result["weight_g"] = _ol_weight
+        except (requests.RequestException, ValueError):
+            pass
+
     if "description" not in result:
         try:
             resp = requests.get(
@@ -2814,7 +2969,7 @@ def lookup_book_metadata_external(isbn):
     result.pop("_isbndb_dimension_candidates", None)
 
     has_content = any(
-        result.get(k) for k in ("cover_bytes", "description", "title", "author", "publisher", "bijz", "prices")
+        result.get(k) for k in ("cover_bytes", "description", "title", "author", "publisher", "bijz", "prices", "weight_g")
     )
     return result if has_content else None
 
@@ -3274,6 +3429,8 @@ def autofill_book_fields_from_isbn(isbn):
                 pass
 
     if metadata:
+        if metadata.get("weight_g"):
+            fields["weight_g"] = metadata["weight_g"]
         if metadata.get("title") and "title" not in fields:
             fields["title"] = metadata["title"]
         if metadata.get("author") and "author" not in fields:
@@ -3299,9 +3456,12 @@ def autofill_book_fields_from_isbn(isbn):
     if (
         not fields.get("title") or not fields.get("author") or not publisher_candidate
         or not fields.get("long_description") or not fields.get("short_description")
+        or not (metadata or {}).get("weight_g")
     ):
         bol_product = lookup_bol_catalog_product(isbn)
         if bol_product:
+            if bol_product.get("weight_g") and not (metadata or {}).get("weight_g"):
+                fields["weight_g"] = bol_product["weight_g"]
             if bol_product.get("title") and not fields.get("title"):
                 fields["title"] = bol_product["title"]
             if bol_product.get("author") and not fields.get("author"):
@@ -3382,6 +3542,10 @@ def autofill_book_fields_from_isbn(isbn):
     # altijd 'onbekend' = het hoogste van de twee ingestelde bedragen (zie determine_busstuk).
     briefpost_eur, pakketpost_eur = get_shipping_costs()
     _, shipping_cost, _ = determine_busstuk(None, None, briefpost_eur, pakketpost_eur)
+    # Is het gewicht bekend en zwaar genoeg voor een hogere klasse (zie shipping_class_for_weight), dan volgt het bedrag daarvan.
+    _class_cost = shipping_cost_for_class(shipping_class_for_weight(fields.get("weight_g")), briefpost_eur, pakketpost_eur)
+    if _class_cost is not None:
+        shipping_cost = max(shipping_cost, _class_cost)
     fields["shipping_cost"] = shipping_cost
 
     # De prijssuggestie op basis van Bol (zie hierboven): Bol's laagste prijs, min
@@ -4218,7 +4382,11 @@ def lookup_bol_catalog_product(ean):
         value = values[0].get("value")
         if not value:
             continue
-        if "titel" in attr_id or "title" in attr_id:
+        if "gewicht" in attr_id or "weight" in attr_id:
+            _wg = parse_weight_to_grams(value, values[0].get("unitId") or values[0].get("unit"))
+            if _wg:
+                result.setdefault("weight_g", _wg)
+        elif "titel" in attr_id or "title" in attr_id:
             result.setdefault("title", value)
         elif "adres" in attr_id and ("fabrikant" in attr_id or "manufacturer" in attr_id):
             result.setdefault("manufacturer_address", value)
