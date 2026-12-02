@@ -3657,6 +3657,8 @@ def autofill_book_fields_from_isbn(isbn):
     # Is het gewicht bekend en zwaar genoeg voor een hogere klasse (zie shipping_class_for_weight), dan volgt het bedrag daarvan.
     # Verzendklasse: het gewicht (met verpakking) bepaalt hem; zonder gewicht 'kan niet door brievenbus, onder 2 kg' (het veilige).
     _fmt = shipping_format_for_weight(fields.get("weight_g")) or 3
+    if fields.get("weight_estimated"):
+        _fmt = max(_fmt, 3)   # een geschat gewicht verlaagt nooit naar de brievenbus
     fields["shipping_format"] = _fmt
     shipping_cost = shipping_cost_for_format(_fmt)
     fields["shipping_cost"] = shipping_cost
