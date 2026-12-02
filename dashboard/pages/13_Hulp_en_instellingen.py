@@ -32,6 +32,8 @@ from common import (
     get_setting,
     set_github_token_expiry,
     set_setting,
+    get_heavy_shipping_cost,
+    get_packaging_weights,
     get_shipping_costs,
 )
 
@@ -105,7 +107,8 @@ st.caption(
 )
 
 current_briefpost, current_pakketpost = get_shipping_costs()
-shipping_col1, shipping_col2 = st.columns(2)
+current_zwaar = get_heavy_shipping_cost() or 0.0
+shipping_col1, shipping_col2, shipping_col3 = st.columns(3)
 with shipping_col1:
     shipping_briefpost = st.number_input(
         t('✉️ Briefpost (€)'), min_value=0.0, value=current_briefpost, step=0.05, format="%.2f",
@@ -116,6 +119,11 @@ with shipping_col2:
         t('📦 Pakketpost (€)'), min_value=0.0, value=current_pakketpost, step=0.05, format="%.2f",
         key="shipping_pakketpost",
     )
+with shipping_col3:
+    shipping_zwaar = st.number_input(
+        t('🏋️ Zwaar pakket, 2 kg of meer (€)'), min_value=0.0, value=current_zwaar, step=0.05, format="%.2f",
+        key="shipping_zwaar", help=t('Leeg laten (0) als je geen aparte klasse voor zware pakketten gebruikt.'),
+    )
 
 if st.button(t('Opslaan'), type="primary", key="save_shipping_costs"):
     if shipping_briefpost <= 0 or shipping_pakketpost <= 0:
@@ -123,10 +131,29 @@ if st.button(t('Opslaan'), type="primary", key="save_shipping_costs"):
     else:
         set_setting("bw_shipping_briefpost", f"{shipping_briefpost:.2f}")
         set_setting("bw_shipping_pakketpost", f"{shipping_pakketpost:.2f}")
+        set_setting("bw_shipping_zwaar", f"{shipping_zwaar:.2f}" if shipping_zwaar > 0 else "")
+        get_heavy_shipping_cost.clear()
         get_shipping_costs.clear()  # zodat de andere pagina's meteen met de nieuwe bedragen werken
         st.success(t('Opgeslagen.'))
+        if shipping_zwaar > 0 and shipping_zwaar <= shipping_pakketpost:
+            st.warning(t('Let op: het bedrag voor een zwaar pakket moet hoger zijn dan dat voor pakketpost, anders kan de app ze niet uit elkaar houden.'))
         if shipping_briefpost > shipping_pakketpost:
             st.warning(t('Let op: briefpost is nu duurder dan pakketpost. Klopt dat? Zo niet, dan staan ze mogelijk verwisseld.'))
+
+st.subheader(t('Gewicht van de verpakking'))
+st.caption(t('Het gewicht van een boek is zonder verpakking. Dit komt erbij om de verzendklasse te bepalen: boek + envelop voor een brievenbuspakje (max 1 kg), boek + doos of envelop voor een pakje (vanaf 2 kg is het een zwaar pakket).'))
+_pm, _pp = get_packaging_weights()
+pack_col1, pack_col2 = st.columns(2)
+with pack_col1:
+    pack_mail = st.number_input(t('✉️ Envelop brievenbuspakje (g)'), min_value=0, max_value=1000, value=_pm, step=5, key="weight_pack_mail_g")
+with pack_col2:
+    pack_parcel = st.number_input(t('📦 Doos of envelop pakje (g)'), min_value=0, max_value=1000, value=_pp, step=5, key="weight_pack_parcel_g")
+if st.button(t('Opslaan'), key="save_pack_weights"):
+    set_setting("weight_pack_mail_g", str(int(pack_mail)))
+    set_setting("weight_pack_parcel_g", str(int(pack_parcel)))
+    if hasattr(get_packaging_weights, "clear"):
+        get_packaging_weights.clear()
+    st.success(t('Opgeslagen.'))
 
 
 # ---------- Dagcode voor klanten ----------

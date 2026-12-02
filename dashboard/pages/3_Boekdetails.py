@@ -19,6 +19,9 @@ from common import (
     load_books,
     get_long_description,
     get_ordered_book_ids,
+    get_heavy_shipping_cost,
+    shipping_class_for_weight,
+    shipping_cost_for_class,
     get_bol_offer_eans,
     get_bol_offer_stocks,
     find_main_image_index,
@@ -106,7 +109,8 @@ F_NEWBW = "📒 Nog niet op BW"
 F_NOCAT = "🏷️ Zonder categorie"
 F_NOPUB = "🏢 Zonder uitgever"
 F_BOLZERO = "🧹 Voorraad 0 op Bol, zonder order"
-FILTER_OPTIONS = [F_STOCK, F_SOLD, F_NEWBW, F_NOCAT, F_NOPUB, F_BOLZERO]
+F_WEIGHTLOW = "⚖️ Verzendkosten te laag voor het gewicht"
+FILTER_OPTIONS = [F_STOCK, F_SOLD, F_NEWBW, F_NOCAT, F_NOPUB, F_BOLZERO, F_WEIGHTLOW]
 ALL_AUTHORS = "(alle auteurs)"
 NO_LANGUAGE = ""   # staat voor boeken zonder taal in de taalfilter
 
@@ -189,6 +193,15 @@ if not books_all.empty:
     if F_NOPUB in filters:
         books = books[books["publisher"].fillna("").astype(str).str.strip().eq("")
                       & books["publisher_name"].fillna("").astype(str).str.strip().eq("")]
+    if F_WEIGHTLOW in filters and "weight_g" in books.columns:
+        _bp, _pp = get_shipping_costs()
+        def _too_low(row):
+            _c = shipping_cost_for_class(shipping_class_for_weight(row["weight_g"]), _bp, _pp)
+            try:
+                return _c is not None and float(row["shipping_cost"] or 0) < float(_c) - 0.005
+            except (TypeError, ValueError):
+                return False
+        books = books[books.apply(_too_low, axis=1)] if not books.empty else books
     if F_BOLZERO in filters:
         # Voorraad 0, er staat nog een Bol-aanbieding, en er is nooit een bestelling voor het boek geweest: wel opruimen, maar eerst even nagaan waarom.
         _ordered = get_ordered_book_ids()
@@ -203,7 +216,7 @@ if not books_all.empty:
     if f_langs:
         books = books[books["language"].fillna("").astype(str).str.strip().isin(f_langs)]
     # Bij een of meer smalle filters tonen we meteen de lijst (nieuwste bovenaan), anders pas na een zoekterm.
-    has_extra = bool({F_NEWBW, F_NOCAT, F_NOPUB, F_BOLZERO} & set(filters)) or bool(f_from or f_to or f_langs) or f_author != ALL_AUTHORS
+    has_extra = bool({F_NEWBW, F_NOCAT, F_NOPUB, F_BOLZERO, F_WEIGHTLOW} & set(filters)) or bool(f_from or f_to or f_langs) or f_author != ALL_AUTHORS
 else:
     books = books_all
     has_extra = False
@@ -405,6 +418,8 @@ else:
             ]
             st.markdown(t('**Categorie:** {0}', ' / '.join(category_label(c) for c in categories) if categories else '–'))
             st.markdown(t('**Taal:** {0}', na(b['language'])))
+            _w_now = int(b["weight_g"]) if "weight_g" in b.index and pd.notna(b["weight_g"]) else 0
+            st.markdown(t('**Gewicht:** {0}', f"{_w_now} g" if _w_now > 0 else t("Onbekend")))
             st.markdown(t('**ISBN:** {0}', format_isbn(b['ean'])))
             st.markdown(t('**Boeknummer:** {0}', int(chosen_id)))
             try:
@@ -779,6 +794,11 @@ else:
                         t('Categorie 3'), value=_s(b["category3"]), key=f"{edit_prefix}_category3"
                     )
                     edit_language = st.text_input(t('Taal'), value=_s(b["language"]), key=f"{edit_prefix}_language")
+                    _w_old = int(b["weight_g"]) if "weight_g" in b.index and pd.notna(b["weight_g"]) else 0
+                    edit_weight = st.number_input(
+                        t('Gewicht van het boek (gram, 0 = onbekend)'), min_value=0, max_value=20000, step=10,
+                        value=_w_old, key=f"{edit_prefix}_weight_g",
+                    )
                     if is_english():
                         _short_key = f"{edit_prefix}_short"
                         if _short_key not in st.session_state:
@@ -888,6 +908,15 @@ else:
                 else:
                     final_shipping_cost = current_shipping_cost  # niet zichtbaar in deze weergave: ongewijzigd
 
+                # Is het gewicht gewijzigd en vraagt het een hogere verzendklasse dan de gekozen verzendkosten, dan worden die verhoogd.
+                _class_note = None
+                if int(edit_weight) != _w_old:
+                    _cls_cost = shipping_cost_for_class(shipping_class_for_weight(int(edit_weight)), *get_shipping_costs())
+                    if _cls_cost is not None and show_logistics and round(float(final_shipping_cost), 2) < round(float(_cls_cost), 2):
+                        _class_note = t("De verzendkosten zijn verhoogd van €{0} naar €{1}, want bij {2} g (met verpakking) hoort een hogere verzendklasse.",
+                                        format_price(final_shipping_cost), format_price(_cls_cost), int(edit_weight))
+                        final_shipping_cost = float(_cls_cost)
+
                 edit_queued = edit_queued_choice == "Ja"
                 # Synchronisatie blijft standaard ongewijzigd; wordt de wachtrij van Ja
                 # naar Nee gezet, dan gaat 'ie automatisch aan (dat scheelt een handeling
@@ -921,6 +950,7 @@ else:
                         "long_description": edit_long_desc,
                         "push_enabled": edit_push_enabled,
                         "queued": edit_queued,
+                        "weight_g": int(edit_weight),
                     },
                     user_short_name=current_user_short_name(),
                     previous_values={
@@ -941,6 +971,7 @@ else:
                         "long_description": b["long_description"],
                         "push_enabled": b["push_enabled"],
                         "queued": b["queued"],
+                        "weight_g": _w_old,
                     },
                 )
 

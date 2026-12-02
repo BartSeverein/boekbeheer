@@ -57,6 +57,8 @@ from common import (
     save_book_edits,
     determine_busstuk,
     get_shipping_costs,
+    shipping_class_for_weight,
+    shipping_cost_for_class,
     shipping_amount_label,
     shipping_options_labels,
     lookup_abebooks_lowest_price,
@@ -321,6 +323,8 @@ if isbn_is_valid and (st.session_state.get("new_book_prefilled_isbn") != ean
             st.session_state[k("author")] = metadata["author"]
         if metadata.get("language") and not st.session_state.get(k("language")):
             st.session_state[k("language")] = metadata["language"]
+        if metadata.get("weight_g") and not st.session_state.get(k("weight_g")):
+            st.session_state[k("weight_g")] = int(metadata["weight_g"])
         if metadata.get("bijz") and not st.session_state.get(k("short")):
             st.session_state[k("short")] = metadata["bijz"]
         if metadata.get("description") and not st.session_state.get(k("long")):
@@ -428,6 +432,12 @@ if isbn_is_valid and (st.session_state.get("new_book_prefilled_isbn") != ean
     _, suggested_shipping_cost, _ = determine_busstuk(
         None, None, SHIPPING_BRIEFPOST, SHIPPING_PAKKETPOST
     )
+    # Is het gewicht bekend en zwaar genoeg, dan volgt de verzendklasse van het gewicht (die verhoogt alleen).
+    _wcost = shipping_cost_for_class(
+        shipping_class_for_weight(st.session_state.get(k("weight_g"))), SHIPPING_BRIEFPOST, SHIPPING_PAKKETPOST
+    )
+    if _wcost is not None and _wcost > suggested_shipping_cost:
+        suggested_shipping_cost = _wcost
     st.session_state[k("shipping_bw_choice")] = shipping_amount_label(suggested_shipping_cost)
 
     # Boekwinkeltjes heeft niets, maar Bol wel: prijs voorstellen op basis van Bol's
@@ -593,6 +603,9 @@ with col_b:
 
     category3 = st.text_input(t('Categorie 3'), key=k("category3"))
     language = st.text_input(t('Taal'), value="NL", key=k("language"))
+    weight_g = st.number_input(
+        t('Gewicht van het boek (gram, 0 = onbekend)'), min_value=0, max_value=20000, step=10, key=k("weight_g")
+    )
     if is_english():
         _bijz_state = bijz_input(k("short"), new=True, long_key=k("long"))
         short_description = ""   # wordt bij het opslaan samengesteld (en zo nodig vertaald)
@@ -773,6 +786,7 @@ if st.button(t('Boek toevoegen'), type="primary", key="new_book_submit"):
                 "category2": category2,
                 "category3": category3,
                 "language": language,
+                "weight_g": int(weight_g) if weight_g else None,
                 "short_description": short_description,
                 "long_description": long_description,
                 "push_enabled": push_enabled_choice == "Push naar de webshop, Boekwinkeltjes en eventueel Bol",
