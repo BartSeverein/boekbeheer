@@ -787,6 +787,18 @@ if st.button(t('Boek toevoegen'), type="primary", key="new_book_submit"):
         if _bijz_state is not None:
             short_description = finalize_bijz(_bijz_state)
             long_description = finalize_long(_bijz_state, long_description)
+        # Pagina's en vorm staan vaak pas nu in Bijzonderheden (zelf ingevuld): is er nog geen gewicht, of was het een schatting,
+        # dan wordt het nu (opnieuw) geschat. Vraagt het gewicht een hogere verzendklasse, dan gaan de verzendkosten omhoog.
+        _save_weight = int(weight_g) if weight_g else None
+        _save_est = _weight_is_estimate
+        if not weight_g or _weight_is_estimate:
+            _pg, _kd = parse_pages_binding(short_description, None)
+            _e = estimate_weight_g(_pg, _kd, big=float(shipping_cost) > SHIPPING_BRIEFPOST + 0.005)
+            if _e:
+                _save_weight, _save_est = _e, True
+        _wc = shipping_cost_for_class(shipping_class_for_weight(_save_weight), SHIPPING_BRIEFPOST, SHIPPING_PAKKETPOST)
+        if _wc is not None and float(shipping_cost) < float(_wc):
+            shipping_cost = float(_wc)
         temp_id = create_new_book_draft(
             {
                 "title": title,
@@ -802,8 +814,8 @@ if st.button(t('Boek toevoegen'), type="primary", key="new_book_submit"):
                 "category2": category2,
                 "category3": category3,
                 "language": language,
-                "weight_g": int(weight_g) if weight_g else None,
-                "weight_estimated": True if _weight_is_estimate else (False if weight_g else None),
+                "weight_g": _save_weight,
+                "weight_estimated": True if _save_est else (False if _save_weight else None),
                 "short_description": short_description,
                 "long_description": long_description,
                 "push_enabled": push_enabled_choice == "Push naar de webshop, Boekwinkeltjes en eventueel Bol",
