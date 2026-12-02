@@ -39,6 +39,7 @@ try {
     }
     if (!filter_var($cust['email'], FILTER_VALIDATE_EMAIL)) { json_out(['ok' => false, 'error' => tr('php_email', $lang)]); }
     if (!in_array($cust['country'], $c['countries'], true)) { json_out(['ok' => false, 'error' => tr('php_country', $lang)]); }
+    if (postcode_blocked($cust['country'], $cust['postcode'])) { json_out(['ok' => false, 'error' => tr('php_postcode', $lang)]); }
 
     // Regels samenvoegen en begrenzen
     $want = [];

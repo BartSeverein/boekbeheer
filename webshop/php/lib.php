@@ -100,14 +100,50 @@ function clean_text($s, $max) {
 // plus toeslag per extra boek; eventueel gratis vanaf een bedrag. Landen zonder eigen tarief gebruiken het tarief OTHER.
 // Dezelfde regel staat in c.js (totals) — wijzig je er één, wijzig dan ook de ander.
 // Gratis verzenden vanaf een bedrag geldt alleen voor Nederland.
+// Gebieden waarheen niet wordt verzonden, ook al hoort het land erbij: andere btw- en douanegrens en andere PostNL-tarieven.
+// Spanje: Canarische Eilanden (35, 38), Ceuta (51) en Melilla (52). Denemarken: Faeröer (FO-..., 3 cijfers) en Groenland (39xx).
+// Frankrijk: overzeese gebieden (97xxx en 981xx-989xx; 98000 is Monaco en valt onder de Franse btw). Portugal: Madeira en de Azoren
+// (alle postcodes die met 9 beginnen). Finland: Åland (22xxx). Italië: Livigno (23030) en Campione d'Italia (22061).
+// Dezelfde regel staat nergens anders: de controle gebeurt op de server, de klant krijgt de melding bij het afrekenen.
+function postcode_blocked($country, $postcode) {
+    $pc = strtoupper(preg_replace('/[\s\-]/', '', (string)$postcode));
+    if ($country === 'ES') {
+        $pc = preg_replace('/^ES/', '', $pc);
+        return in_array(substr($pc, 0, 2), ['35', '38', '51', '52'], true);
+    }
+    if ($country === 'DK') {
+        $pc = preg_replace('/^DK/', '', $pc);
+        if (strpos($pc, 'FO') === 0) { return true; }
+        if (preg_match('/^\d{3}$/', $pc)) { return true; }
+        return preg_match('/^39\d\d$/', $pc) === 1;
+    }
+    if ($country === 'FR') {
+        $pc = preg_replace('/^FR/', '', $pc);
+        return preg_match('/^97\d{3}$/', $pc) === 1 || preg_match('/^98[1-9]\d{2}$/', $pc) === 1;
+    }
+    if ($country === 'PT') {
+        $pc = preg_replace('/^PT/', '', $pc);
+        return preg_match('/^9\d{3}/', $pc) === 1;
+    }
+    if ($country === 'FI') {
+        $pc = preg_replace('/^(FI|AX)/', '', $pc);
+        return preg_match('/^22\d{3}$/', $pc) === 1;
+    }
+    if ($country === 'IT') {
+        $pc = preg_replace('/^IT/', '', $pc);
+        return in_array($pc, ['23030', '22061'], true);
+    }
+    return false;
+}
+
 function shipping_for($lines, $subtotal, $country = 'NL') {
     $c = cfg();
     $big = 0; $n = 0;
-    foreach ($lines as $l) { $n += $l['qty']; if (!empty($l['big'])) { $big = 1; } }
+    foreach ($lines as $l) { $n += $l['qty']; if ((int)($l['big'] ?? 0) > $big) { $big = (int)$l['big']; } }
     if ($n < 1) { return 0; }
     $rates = $c['rates'] ?? [];
     $rate = $rates[$country] ?? ($rates['OTHER'] ?? ($rates['NL'] ?? [$c['default_shipping_cents'], $c['default_shipping_cents']]));
-    $ship = (int)$rate[$big] + $c['extra_cents'] * ($n - 1);
+    $ship = (int)($rate[$big] ?? end($rate)) + $c['extra_cents'] * ($n - 1);
     if ($c['free_from_cents'] > 0 && $subtotal >= $c['free_from_cents'] && $country === 'NL') { $ship = 0; }
     return $ship;
 }
