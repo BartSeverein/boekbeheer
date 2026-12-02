@@ -89,11 +89,11 @@ def main():
         conn.commit()
         brief = _amount(_setting(cur, "bw_shipping_briefpost"), 3.95)
         pakket = _amount(_setting(cur, "bw_shipping_pakketpost"), 7.25)
-        heavy = _amount(_setting(cur, "bw_shipping_zwaar"), None)
+        heavy = None   # in Nederland kost een zwaar pakket hetzelfde als een pakket
         pack_mail = _grams(_setting(cur, "weight_pack_mail_g"), 70)
         pack_parcel = _grams(_setting(cur, "weight_pack_parcel_g"), 150)
         cost_of = {1: brief, 3: pakket, 4: heavy or pakket}
-        print(f"Bedragen: brief {brief}, pakket {pakket}, zwaar {cost_of[4]}; verpakking: envelop {pack_mail} g, pakje {pack_parcel} g")
+        print(f"Bedragen: brief {brief}, pakket (ook voor zwaar) {pakket}; verpakking: envelop {pack_mail} g, pakje {pack_parcel} g")
 
         cur.execute("""SELECT id, title, weight_g, shipping_format, shipping_cost, COALESCE(queued, FALSE) AS queued, weight_estimated,
                               COALESCE(push_enabled, TRUE) AS push_enabled FROM books ORDER BY id""")
