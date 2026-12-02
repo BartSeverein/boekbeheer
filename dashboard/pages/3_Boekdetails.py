@@ -887,10 +887,10 @@ else:
                                         shipping_class_label(_wf), int(edit_weight))
                 if final_class == current_class:
                     final_shipping_cost = current_shipping_cost
-                    final_shipping_format = b.get("shipping_format") if pd.notna(b.get("shipping_format")) else final_class
+                    final_shipping_format = int(b.get("shipping_format")) if pd.notna(b.get("shipping_format")) else int(final_class)
                 else:
                     final_shipping_cost = shipping_cost_for_format(final_class)
-                    final_shipping_format = final_class
+                    final_shipping_format = int(final_class)
 
                 edit_queued = edit_queued_choice == "Ja"
                 # Synchronisatie blijft standaard ongewijzigd; wordt de wachtrij van Ja
