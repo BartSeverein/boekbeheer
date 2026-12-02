@@ -46,8 +46,11 @@ def web_images(images):
     if extra:
         return images[:1] + extra
     return images[:MAX_IMAGES]
-DETAIL_PX = 640
+DETAIL_PX = 640    # foto op de boekpagina (klein en snel)
 THUMB_PX = 240
+FEED_MIN_SIDE = 500  # Google Merchant Center: minimaal 500 px aan elke kant (afgedwongen vanaf 31 januari 2027)
+FEED_MAX_UPSCALE = 2.0  # een kleinere foto wordt voor de feed hooguit twee keer vergroot; daaronder blijft het boek buiten de feed
+FEED_PX = 1000     # grotere versie alleen voor de Google-feed (Merchant Center wil minimaal 500 px; een staande omslag is op 640 px hoog te smal)
 LANG_CODES = {
     "nederlands": "nl", "engels": "en", "duits": "de", "frans": "fr", "spaans": "es", "italiaans": "it",
     "latijn": "la", "fries": "fy", "portugees": "pt", "zweeds": "sv", "deens": "da", "noors": "no",
@@ -234,7 +237,9 @@ def _index_known(known_images):
     return index
 
 
-def _make_webp(raw, max_px, quality):
+def _make_webp(raw, max_px, quality, min_side=0, max_upscale=1.0):
+    """Verkleint tot max_px (langste zijde). Met min_side blijft de kortste zijde minimaal min_side als het origineel dat heeft; is het
+    origineel daar te klein voor, dan wordt hij hooguit max_upscale keer vergroot om min_side te halen (anders blijft hij zoals hij is)."""
     from PIL import Image, ImageOps
     im = Image.open(io.BytesIO(raw))
     im = ImageOps.exif_transpose(im)
@@ -245,7 +250,15 @@ def _make_webp(raw, max_px, quality):
         im = bg
     else:
         im = im.convert("RGB")
-    im.thumbnail((max_px, max_px), Image.LANCZOS)
+    if not min_side:
+        im.thumbnail((max_px, max_px), Image.LANCZOS)
+    else:
+        w, h = im.size
+        scale = min(1.0, max(max_px / max(w, h), min_side / min(w, h)))
+        if min(w, h) * scale < min_side and min_side / (min(w, h) * scale) <= max_upscale:
+            scale = min_side / min(w, h)
+        if scale != 1.0:
+            im = im.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.LANCZOS)
     out = io.BytesIO()
     im.save(out, "WEBP", quality=quality, method=4)
     return out.getvalue(), im.width, im.height
@@ -264,45 +277,63 @@ def prepare_images(books, out_dir, known_images, fetch_image, process, log, dead
             have = index.get(key, {})
             d = have.get("d")
             t = have.get("t") if n == 0 else True
-            if d and t:
-                result.append((d, have.get("t") if n == 0 else None, []))
+            f = have.get("f")
+            if d and t and f:
+                result.append((d, have.get("t") if n == 0 else None, [], f))
+                continue
+            if d and t and (not process or (deadline and time.time() > deadline)):
+                # de feedversie volgt in een latere run; tot dan gebruikt de feed de paginafoto
+                result.append((d, have.get("t") if n == 0 else None, [], None))
                 continue
             if not process or (deadline and time.time() > deadline):
                 continue
             raw = fetch_image(b, img)
             if not raw:
                 failed[0] += 1
+                if d and t:
+                    result.append((d, have.get("t") if n == 0 else None, [], None))
                 continue
             try:
                 files = []
-                data, w, h = _make_webp(raw, DETAIL_PX, 72)
-                d = (f"/i/{b['id']}-{n}-{key[2]}-d-{w}x{h}.webp", w, h)
-                files.append((d[0], data))
-                t = None
-                if n == 0:
-                    data, w, h = _make_webp(raw, THUMB_PX, 70)
-                    t = (f"/i/{b['id']}-{n}-{key[2]}-t-{w}x{h}.webp", w, h)
-                    files.append((t[0], data))
+                if not (d and t):
+                    data, w, h = _make_webp(raw, DETAIL_PX, 72)
+                    d = (f"/i/{b['id']}-{n}-{key[2]}-d-{w}x{h}.webp", w, h)
+                    files.append((d[0], data))
+                    t = None
+                    if n == 0:
+                        data, w, h = _make_webp(raw, THUMB_PX, 70)
+                        t = (f"/i/{b['id']}-{n}-{key[2]}-t-{w}x{h}.webp", w, h)
+                        files.append((t[0], data))
+                else:
+                    t = have.get("t") if n == 0 else None
+                # Feedversie (alleen voor Google): groter dan de paginafoto, nooit vergroot boven het origineel
+                data, w, h = _make_webp(raw, FEED_PX, 80, FEED_MIN_SIDE, FEED_MAX_UPSCALE)
+                f = (f"/i/{b['id']}-{n}-{key[2]}-f-{w}x{h}.webp", w, h)
+                files.append((f[0], data))
                 for rel, blob in files:
                     (out_dir / rel.lstrip("/")).write_bytes(blob)
-                result.append((d, t, [f[0] for f in files]))
+                result.append((d, t, [x[0] for x in files], f))
             except Exception:
                 failed[0] += 1
+                if d and t:
+                    result.append((d, have.get("t") if n == 0 else None, [], None))
         return b, result
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         for b, result in pool.map(work, books):
             imgs = []
-            for d, t, created in result:
+            for d, t, created, f in result:
                 used.add(d[0])
                 if t:
                     used.add(t[0])
+                if f:
+                    used.add(f[0])
                 new[0] += len(created)
-                imgs.append({"detail": d, "thumb": t})
+                imgs.append({"detail": d, "thumb": t, "feed": f or d, "feed_ok": bool(f)})
             b["imgs"] = imgs
             b["thumb"] = imgs[0]["thumb"] if imgs and imgs[0]["thumb"] else None
             b["images_final"] = [
-                {"detail": i["detail"], "thumb": i["thumb"] or (i["detail"][0], 120, max(1, round(120 * i["detail"][2] / i["detail"][1])))}
+                {"detail": i["detail"], "feed": i["feed"], "feed_ok": i["feed_ok"], "thumb": i["thumb"] or (i["detail"][0], 120, max(1, round(120 * i["detail"][2] / i["detail"][1])))}
                 for i in imgs
             ]
             # Voor extra foto's is een kleine weergave van de detailfoto genoeg (geen aparte thumbnail-bestanden).
@@ -633,18 +664,28 @@ def _merchant_feed(books, cfg, book_tr, cat_label, lang="nl", countries=None, re
         return re.sub(r"[\t\r\n]+", " ", str(v if v is not None else "")).strip()
     base = cfg["base_url"]
     lines = ["\t".join(cols)]
-    small_main, small_extra = [], 0   # foto's onder 500x500 (Google eist dat na 31 januari 2027)
+    small_main, small_extra, pending = [], 0, 0   # foto's onder 500x500 (Google eist dat na 31 januari 2027)
     for b in books:
         imgs = b.get("images") or []
         if not imgs:
             continue
-        for n, i in enumerate(imgs[:10]):
-            w, h = i["detail"][1], i["detail"][2]
-            if min(w, h) < 500:
-                if n == 0:
-                    small_main.append((min(w, h), b["id"], b["title"][:50], w, h))
-                else:
-                    small_extra += 1
+        # Alleen foto's met een klare feedversie worden getoetst; de rest (nog niet verwerkt) gaat zoals voorheen mee.
+        def _dims(i):
+            f = i.get("feed") or i["detail"]
+            return f[1], f[2], bool(i.get("feed_ok"))
+        w0, h0, ok0 = _dims(imgs[0])
+        if not ok0:
+            pending += 1
+        elif min(w0, h0) < FEED_MIN_SIDE:
+            small_main.append((min(w0, h0), b["id"], b["title"][:50], w0, h0))
+            continue   # hoofdfoto te klein, ook na vergroten: het boek blijft buiten de feed
+        extras = []
+        for i in imgs[1:10]:
+            w, h, ok = _dims(i)
+            if ok and min(w, h) < FEED_MIN_SIDE:
+                small_extra += 1
+            else:
+                extras.append(i)
         loc = _book_loc(b, lang, book_tr, cat_label)
         # jaar, pagina's en vorm staan in de Nederlandse Bijzonderheden; die vertaling kan ze onleesbaar maken
         year, pages, binding, notes = _feed_specs(b.get("short"))
@@ -661,8 +702,8 @@ def _merchant_feed(books, cfg, book_tr, cat_label, lang="nl", countries=None, re
         gtin = isbn if len(isbn) == 13 else ""
         row = {
             "id": b["id"], "title": b["title"][:150], "description": desc, "link": base + i18n.localize(b["path"], lang),
-            "image_link": base + imgs[0]["detail"][0],
-            "additional_image_link": ",".join(base + i["detail"][0] for i in imgs[1:10]),
+            "image_link": base + (imgs[0].get("feed") or imgs[0]["detail"])[0],
+            "additional_image_link": ",".join(base + (i.get("feed") or i["detail"])[0] for i in extras),
             "availability": "in_stock", "price": f"{b['price_cents'] / 100:.2f} EUR", "condition": "used",
             "gtin": gtin, "identifier_exists": "yes" if gtin else "no", "author": b.get("author") or "",
             "product_type": cat_text.replace(" › ", " > "), "google_product_category": "784",
@@ -670,9 +711,10 @@ def _merchant_feed(books, cfg, book_tr, cat_label, lang="nl", countries=None, re
             "product_detail": ",".join(details),
         }
         lines.append("\t".join(cell(row[c]) for c in cols))
-    if report and (small_main or small_extra):
-        print(f"Feed (zoals Google de foto's ziet, dus de verkleinde webshopversie van max {DETAIL_PX} px): {len(small_main)} boeken met een "
-              f"hoofdfoto waarvan een zijde onder 500 px ligt, {small_extra} extra foto's. Google eist 500x500 vanaf 31 januari 2027.")
+    if report and (small_main or small_extra or pending):
+        print(f"Feed: {len(small_main)} boeken staan niet in de feed omdat de hoofdfoto ook na vergroten (hooguit {FEED_MAX_UPSCALE:g}x) onder "
+              f"{FEED_MIN_SIDE} px ligt; {small_extra} extra foto's zijn weggelaten; {pending} boeken hebben nog geen feedfoto (die gebruiken "
+              f"tijdelijk de paginafoto). Google eist {FEED_MIN_SIDE}x{FEED_MIN_SIDE} vanaf 31 januari 2027.")
         for _m, bid, title, w, h in sorted(small_main)[:60]:
             print(f"  boek {bid}: {w}x{h}  {title}")
         if len(small_main) > 60:
