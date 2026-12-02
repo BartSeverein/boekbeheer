@@ -2623,15 +2623,11 @@ def shipping_amount_label(amount):
 @st.cache_data(ttl=300, max_entries=3)
 def get_heavy_shipping_cost():
     """
-    De verzendkosten voor een zwaar pakket (2 kg of zwaarder), in euro's, of None als dat niet is ingesteld
-    ('Hulp en instellingen'). Een boek met dit bedrag krijgt bij Boekwinkeltjes het verzendformaat 'Groot of zwaar pakket' (4)
-    en in de webshop het tarief voor zware pakketten.
+    Een apart bedrag voor zware pakketten bestaat niet meer: in Nederland kost een pakket tot 10 kg hetzelfde, dus de klasse
+    'zwaar' (vanaf 2 kg) heeft bij Boekwinkeltjes het pakketbedrag. Het verschil geldt alleen voor het buitenland (webshop,
+    WEBSHOP_SHIPPING_RATES). De functie blijft bestaan en geeft altijd None.
     """
-    try:
-        value = float(str(get_setting("bw_shipping_zwaar", "")).replace(",", "."))
-    except ValueError:
-        return None
-    return round(value, 2) if 0 < value < 1000 else None
+    return None
 
 
 def shipping_options_labels(briefpost_eur, pakketpost_eur):

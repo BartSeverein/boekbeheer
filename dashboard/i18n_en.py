@@ -820,3 +820,8 @@ EN.update({
     "De verzendklasse is aangepast naar '{0}', want dat hoort bij {1} g (met verpakking).": "The shipping class was changed to '{0}', because that belongs to {1} g (with packaging).",
     '⚖️ Verzendklasse te laag voor het gewicht': '⚖️ Shipping class too low for the weight',
 })
+
+EN.update({
+    'Verzendkosten': 'Shipping costs',
+    'De verzendkosten die je klanten in Nederland betalen: briefpost voor boeken die door de brievenbus kunnen, pakketpost voor alle andere boeken (in Nederland kost een pakket tot 10 kg hetzelfde). Welk bedrag een boek krijgt volgt uit zijn verzendklasse, die het gewicht bepaalt. De tarieven voor het buitenland, ook voor zware pakketten, staan in de instelling van de webshop. Past de vervoerder zijn prijzen aan, dan kun je dat hier doen. De nieuwe bedragen gelden voor boeken waarvan de klasse vanaf nu wordt bepaald; boeken die al zijn opgeslagen houden hun eigen verzendkosten.': 'The shipping costs your customers pay in the Netherlands: letter-box post for books that fit through the letterbox, parcel post for all other books (in the Netherlands a parcel up to 10 kg costs the same). The amount a book gets follows from its shipping class, which is decided by its weight. The rates for abroad, including heavy parcels, are in the webshop settings. If the carrier changes its prices, you can adjust them here. The new amounts apply to books whose class is determined from now on; books that are already saved keep their own shipping costs.',
+})
