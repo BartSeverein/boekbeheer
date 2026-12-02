@@ -20,8 +20,11 @@ from common import (
     get_long_description,
     get_ordered_book_ids,
     get_heavy_shipping_cost,
-    shipping_class_for_weight,
-    shipping_cost_for_class,
+    shipping_format_for_weight,
+    shipping_class_of_format,
+    shipping_class_label,
+    shipping_cost_for_format,
+    SHIPPING_CLASS_CHOICES,
     get_bol_offer_eans,
     get_bol_offer_stocks,
     find_main_image_index,
@@ -109,7 +112,7 @@ F_NEWBW = "📒 Nog niet op BW"
 F_NOCAT = "🏷️ Zonder categorie"
 F_NOPUB = "🏢 Zonder uitgever"
 F_BOLZERO = "🧹 Voorraad 0 op Bol, zonder order"
-F_WEIGHTLOW = "⚖️ Verzendkosten te laag voor het gewicht"
+F_WEIGHTLOW = "⚖️ Verzendklasse te laag voor het gewicht"
 FILTER_OPTIONS = [F_STOCK, F_SOLD, F_NEWBW, F_NOCAT, F_NOPUB, F_BOLZERO, F_WEIGHTLOW]
 ALL_AUTHORS = "(alle auteurs)"
 NO_LANGUAGE = ""   # staat voor boeken zonder taal in de taalfilter
@@ -194,13 +197,9 @@ if not books_all.empty:
         books = books[books["publisher"].fillna("").astype(str).str.strip().eq("")
                       & books["publisher_name"].fillna("").astype(str).str.strip().eq("")]
     if F_WEIGHTLOW in filters and "weight_g" in books.columns:
-        _bp, _pp = get_shipping_costs()
         def _too_low(row):
-            _c = shipping_cost_for_class(shipping_class_for_weight(row["weight_g"]), _bp, _pp)
-            try:
-                return _c is not None and float(row["shipping_cost"] or 0) < float(_c) - 0.005
-            except (TypeError, ValueError):
-                return False
+            _wf = shipping_format_for_weight(row["weight_g"])
+            return _wf is not None and shipping_class_of_format(row.get("shipping_format"), row.get("shipping_cost")) < _wf
         books = books[books.apply(_too_low, axis=1)] if not books.empty else books
     if F_BOLZERO in filters:
         # Voorraad 0, er staat nog een Bol-aanbieding, en er is nooit een bestelling voor het boek geweest: wel opruimen, maar eerst even nagaan waarom.
@@ -407,8 +406,7 @@ else:
             _on_bol = "Nee, geen ISBN" if not _has_isbn else (f"Ja, voorraad Bol: {_bol_stock}" if _bol_stock is not None else "Nee")
             st.markdown(t('**Op Bol?** {0}', _on_bol))
             if show_logistics:
-                st.markdown(t('**Verzendkosten webshop en BW:** €{0}', format_price(b['shipping_cost'])))
-                st.markdown(t('**Verzendformaat:** {0}', shipping_format_label(b.get('shipping_format'))))
+                st.markdown(t('**Verzendklasse:** {0}', shipping_class_label(shipping_class_of_format(b.get('shipping_format'), b.get('shipping_cost')))))
             st.markdown(t('**Voorraad:** {0}', na(b['amount'])))
         with info_col2:
             categories = [
@@ -741,40 +739,16 @@ else:
                         key=f"{edit_prefix}_price",
                     )
 
-                    if show_logistics:
-                        # Het busstuk/pakket-advies is weggehaald: afmetingen waren te onbetrouwbaar.
-                        shipping_briefpost, shipping_pakketpost = get_shipping_costs()
-
                     current_shipping_cost = float(b["shipping_cost"]) if pd.notna(b["shipping_cost"]) else 0.0
+                    current_class = shipping_class_of_format(b.get("shipping_format"), b.get("shipping_cost"))
                     if show_logistics:
-                        # De keuzelijst volgt de ingestelde bedragen (pagina 'Hulp en instellingen').
-                        # Heeft dit boek een bedrag dat daar niet (meer) bij hoort — bijv. een oud
-                        # tarief — dan staat de keuze op 'Vrije invoer' met het bestaande bedrag
-                        # erin, zodat opslaan het niet ongemerkt verandert.
-                        SHIPPING_BW_OPTIONS = shipping_options_labels(shipping_briefpost, shipping_pakketpost)
-                        current_shipping_str = f"{current_shipping_cost:.2f}".replace(".", ",")
-                        default_shipping_index = (
-                            SHIPPING_BW_OPTIONS.index(current_shipping_str)
-                            if current_shipping_str in SHIPPING_BW_OPTIONS
-                            else 0
+                        # De verzendkosten volgen uit de klasse (bedragen: 'Hulp en instellingen'); het gewicht met verpakking kiest de klasse.
+                        edit_shipping_class = st.radio(
+                            t('Verzendklasse'), SHIPPING_CLASS_CHOICES, index=SHIPPING_CLASS_CHOICES.index(current_class),
+                            format_func=shipping_class_label, key=f"{edit_prefix}_shipping_class",
                         )
-                        shipping_bw_key = f"{edit_prefix}_shipping_bw_choice"
-                        if shipping_bw_key in st.session_state and st.session_state[shipping_bw_key] not in SHIPPING_BW_OPTIONS:
-                            # Een eerdere keuze uit een lijst met andere bedragen (de instellingen zijn
-                            # intussen gewijzigd): terug naar de standaard voor dit boek.
-                            st.session_state[shipping_bw_key] = SHIPPING_BW_OPTIONS[default_shipping_index]
-                        shipping_bw_choice = st.selectbox(
-                            t('Verzendkosten webshop en BW (€)'),
-                            SHIPPING_BW_OPTIONS,
-                            index=default_shipping_index,
-                            key=shipping_bw_key,
-                        )
-                        edit_shipping_cost_free = st.number_input(
-                            t("Verzendkosten webshop en BW - vrij bedrag (alleen gebruikt als je hierboven 'Vrije invoer' kiest)"),
-                            value=current_shipping_cost,
-                            step=0.25,
-                            key=f"{edit_prefix}_shipping_bw_free",
-                        )
+                    else:
+                        edit_shipping_class = current_class
 
                     edit_amount = st.number_input(
                         t('Voorraad'),
@@ -901,23 +875,22 @@ else:
                 if new_publisher_text.strip():
                     add_known_publisher(final_publisher)
 
-                if show_logistics:
-                    final_shipping_cost = (
-                        edit_shipping_cost_free
-                        if shipping_bw_choice == "Vrije invoer"
-                        else float(shipping_bw_choice.replace(",", "."))
-                    )
-                else:
-                    final_shipping_cost = current_shipping_cost  # niet zichtbaar in deze weergave: ongewijzigd
-
-                # Is het gewicht gewijzigd en vraagt het een hogere verzendklasse dan de gekozen verzendkosten, dan worden die verhoogd.
+                # Verzendklasse: een keuze die je zelf wijzigt gaat voor; anders volgt de klasse het gewicht (met verpakking) zodra
+                # dat is gewijzigd. Blijft de klasse gelijk, dan blijven formaat en bedrag precies zoals ze waren.
+                final_class = edit_shipping_class
                 _class_note = None
-                if int(edit_weight) != _w_old:
-                    _cls_cost = shipping_cost_for_class(shipping_class_for_weight(int(edit_weight)), *get_shipping_costs())
-                    if _cls_cost is not None and show_logistics and round(float(final_shipping_cost), 2) < round(float(_cls_cost), 2):
-                        _class_note = t("De verzendkosten zijn verhoogd van €{0} naar €{1}, want bij {2} g (met verpakking) hoort een hogere verzendklasse.",
-                                        format_price(final_shipping_cost), format_price(_cls_cost), int(edit_weight))
-                        final_shipping_cost = float(_cls_cost)
+                if show_logistics and edit_shipping_class == current_class and int(edit_weight) != _w_old:
+                    _wf = shipping_format_for_weight(int(edit_weight))
+                    if _wf is not None and _wf != current_class:
+                        final_class = _wf
+                        _class_note = t("De verzendklasse is aangepast naar '{0}', want dat hoort bij {1} g (met verpakking).",
+                                        shipping_class_label(_wf), int(edit_weight))
+                if final_class == current_class:
+                    final_shipping_cost = current_shipping_cost
+                    final_shipping_format = b.get("shipping_format") if pd.notna(b.get("shipping_format")) else final_class
+                else:
+                    final_shipping_cost = shipping_cost_for_format(final_class)
+                    final_shipping_format = final_class
 
                 edit_queued = edit_queued_choice == "Ja"
                 # Synchronisatie blijft standaard ongewijzigd; wordt de wachtrij van Ja
@@ -953,6 +926,7 @@ else:
                         "push_enabled": edit_push_enabled,
                         "queued": edit_queued,
                         "weight_g": int(edit_weight),
+                        "shipping_format": final_shipping_format,
                         # zelf ingevuld of gewijzigd = geen schatting meer
                         "weight_estimated": (_w_est_old if int(edit_weight) == _w_old else False) if int(edit_weight) > 0 else None,
                     },
@@ -976,6 +950,7 @@ else:
                         "push_enabled": b["push_enabled"],
                         "queued": b["queued"],
                         "weight_g": _w_old,
+                        "shipping_format": b.get("shipping_format"),
                         "weight_estimated": (_w_est_old if _w_old > 0 else None),
                     },
                 )
@@ -1016,6 +991,8 @@ else:
                     st.session_state["pending_view_filters"] = _f
                 _online = not edit_queued and edit_push_enabled
                 _lines = [t('✅ "{0}" is aangepast en opgeslagen (id {1})', edit_title, chosen_id) + (t(" en komt online:") if _online else ":")]
+                if _class_note:
+                    _lines.append("- " + _class_note)
                 if edit_queued:
                     _lines.append("- " + t("Het boek staat in de wachtrij en gaat nergens naartoe totdat je dat op 'Nee' zet."))
                 elif not edit_push_enabled:

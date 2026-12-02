@@ -57,7 +57,10 @@ from common import (
     save_book_edits,
     determine_busstuk,
     get_shipping_costs,
-    shipping_class_for_weight,
+    shipping_format_for_weight,
+    shipping_class_label,
+    shipping_cost_for_format,
+    SHIPPING_CLASS_CHOICES,
     parse_pages_binding,
     estimate_weight_g,
     shipping_cost_for_class,
@@ -431,18 +434,10 @@ if isbn_is_valid and (st.session_state.get("new_book_prefilled_isbn") != ean
                         bol_cat1, bol_cat2
                     )
 
-    # Afmetingen worden niet meer ingeschat (te onbetrouwbaar): de voorgestelde
-    # verzendkosten zijn het hoogste van de twee ingestelde bedragen.
-    _, suggested_shipping_cost, _ = determine_busstuk(
-        None, None, SHIPPING_BRIEFPOST, SHIPPING_PAKKETPOST
-    )
-    # Is het gewicht bekend en zwaar genoeg, dan volgt de verzendklasse van het gewicht (die verhoogt alleen).
-    _wcost = shipping_cost_for_class(
-        shipping_class_for_weight(st.session_state.get(k("weight_g"))), SHIPPING_BRIEFPOST, SHIPPING_PAKKETPOST
-    )
-    if _wcost is not None and _wcost > suggested_shipping_cost:
-        suggested_shipping_cost = _wcost
-    st.session_state[k("shipping_bw_choice")] = shipping_amount_label(suggested_shipping_cost)
+    # De verzendklasse volgt het gewicht (met verpakking); zonder gewicht 'kan niet door brievenbus, onder 2 kg'.
+    _sugg_class = shipping_format_for_weight(st.session_state.get(k("weight_g"))) or 3
+    st.session_state[k("shipping_class")] = _sugg_class
+    suggested_shipping_cost = shipping_cost_for_format(_sugg_class)
 
     # Boekwinkeltjes heeft niets, maar Bol wel: prijs voorstellen op basis van Bol's
     # laagste prijs (min €2,25 marge, min de verzendkosten die hierboven bij dit boek
@@ -480,6 +475,7 @@ if isbn_is_valid and (st.session_state.get("new_book_prefilled_isbn") != ean
         if _est:
             st.session_state[k("weight_g")] = _est
             st.session_state[k("weight_est_value")] = _est
+            st.session_state[k("shipping_class")] = shipping_format_for_weight(_est) or 3
 
     st.session_state["new_book_prefilled_isbn"] = ean
     st.session_state["new_book_prefilled_lang"] = current_language()
@@ -508,31 +504,12 @@ with col_a:
 
     price = st.number_input(t('Prijs webshop en Boekwinkeltjes (€) *'), min_value=0.0, step=0.5, key=k("price"))
 
-    _, shipping_cost_unknown, _ = determine_busstuk(
-        None, None, SHIPPING_BRIEFPOST, SHIPPING_PAKKETPOST
+    # Zonder keuze (bijv. nog geen ISBN ingevuld) geldt 'kan niet door brievenbus, onder 2 kg'. De verzendkosten volgen uit de klasse.
+    shipping_class = st.radio(
+        t('Verzendklasse'), SHIPPING_CLASS_CHOICES, index=SHIPPING_CLASS_CHOICES.index(st.session_state.get(k("shipping_class"), 3)),
+        format_func=shipping_class_label, key=k("shipping_class"),
     )
-
-    # Zonder keuze (bijv. nog geen ISBN ingevuld) gaan we uit van 'onbekend': het hoogste
-    # bedrag, net als het advies hierboven. Staat er nog een oude keuze die niet meer in
-    # de lijst voorkomt (bijv. omdat je de bedragen op 'Hulp en instellingen' hebt gewijzigd
-    # terwijl dit formulier openstond), dan terugvallen daarop in plaats van vast te lopen.
-    shipping_bw_fallback = shipping_amount_label(shipping_cost_unknown)
-    if st.session_state.get(k("shipping_bw_choice"), shipping_bw_fallback) not in SHIPPING_BW_OPTIONS:
-        st.session_state[k("shipping_bw_choice")] = shipping_bw_fallback
-    shipping_bw_default = st.session_state.get(k("shipping_bw_choice"), shipping_bw_fallback)
-    shipping_bw_index = SHIPPING_BW_OPTIONS.index(shipping_bw_default)
-    shipping_bw_choice = st.selectbox(
-        t('Verzendkosten webshop en Boekwinkeltjes (€)'), SHIPPING_BW_OPTIONS, index=shipping_bw_index, key=k("shipping_bw_choice")
-    )
-    if shipping_bw_choice == "Vrije invoer":
-        shipping_cost = st.number_input(
-            t('Verzendkosten webshop en Boekwinkeltjes - vrij bedrag (€)'),
-            min_value=0.0,
-            step=0.25,
-            key=k("shipping_bw_free"),
-        )
-    else:
-        shipping_cost = float(shipping_bw_choice.replace(",", "."))
+    shipping_cost = shipping_cost_for_format(shipping_class)
 
     amount = st.number_input(t('Voorraad *'), min_value=0, step=1, value=1, key=k("amount"))
 
@@ -793,12 +770,13 @@ if st.button(t('Boek toevoegen'), type="primary", key="new_book_submit"):
         _save_est = _weight_is_estimate
         if not weight_g or _weight_is_estimate:
             _pg, _kd = parse_pages_binding(short_description, None)
-            _e = estimate_weight_g(_pg, _kd, big=float(shipping_cost) > SHIPPING_BRIEFPOST + 0.005)
+            _e = estimate_weight_g(_pg, _kd, big=shipping_class != 1)
             if _e:
                 _save_weight, _save_est = _e, True
-        _wc = shipping_cost_for_class(shipping_class_for_weight(_save_weight), SHIPPING_BRIEFPOST, SHIPPING_PAKKETPOST)
-        if _wc is not None and float(shipping_cost) < float(_wc):
-            shipping_cost = float(_wc)
+        _wf = shipping_format_for_weight(_save_weight)
+        if _wf is not None and _wf > shipping_class:   # alleen verhogen: de keuze hierboven blijft staan als die zwaarder is
+            shipping_class = _wf
+            shipping_cost = shipping_cost_for_format(shipping_class)
         temp_id = create_new_book_draft(
             {
                 "title": title,
@@ -806,6 +784,7 @@ if st.button(t('Boek toevoegen'), type="primary", key="new_book_submit"):
                 "publisher": publisher,
                 "price": price,
                 "shipping_cost": shipping_cost,
+                "shipping_format": shipping_class,
                 "shipping_cost_bol": shipping_cost_bol,
                 "amount": int(amount),
                 "ean": ean,
