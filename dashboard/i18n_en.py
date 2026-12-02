@@ -810,3 +810,13 @@ EN.update({
     '(geschat)': '(estimated)',
     "Dit gewicht is geschat uit pagina's en vorm.": 'This weight is estimated from pages and binding.',
 })
+
+EN.update({
+    '**Verzendklasse:** {0}': '**Shipping class:** {0}',
+    'Verzendklasse': 'Shipping class',
+    'Kan door brievenbus': 'Fits through the letterbox',
+    'Kan niet door brievenbus, onder 2 kg': 'Does not fit through the letterbox, under 2 kg',
+    'Kan niet door brievenbus, zwaarder': 'Does not fit through the letterbox, heavier',
+    "De verzendklasse is aangepast naar '{0}', want dat hoort bij {1} g (met verpakking).": "The shipping class was changed to '{0}', because that belongs to {1} g (with packaging).",
+    '⚖️ Verzendklasse te laag voor het gewicht': '⚖️ Shipping class too low for the weight',
+})

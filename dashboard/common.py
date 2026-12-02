@@ -2740,6 +2740,65 @@ def get_packaging_weights():
     return _g("weight_pack_mail_g", PACKAGING_DEFAULT_MAIL_G), _g("weight_pack_parcel_g", PACKAGING_DEFAULT_PARCEL_G)
 
 
+# De drie verzendklassen van een boek. Ze worden opgeslagen als Boekwinkeltjes-verzendformaat (books.shipping_format):
+# 1 = Brievenbuspakje, 3 = Normaal pakket (onder 2 kg), 4 = Groot of zwaar pakket. De verzendkosten volgen uit de klasse.
+SHIPPING_CLASS_LABELS = {
+    1: "Kan door brievenbus",
+    3: "Kan niet door brievenbus, onder 2 kg",
+    4: "Kan niet door brievenbus, zwaarder",
+}
+SHIPPING_CLASS_CHOICES = [1, 3, 4]
+
+
+def shipping_class_label(cls):
+    return t(SHIPPING_CLASS_LABELS.get(cls, SHIPPING_CLASS_LABELS[3]))
+
+
+def shipping_class_of_format(fmt, cost=None):
+    """De klasse (1, 3 of 4) bij een verzendformaat; 2 (Klein pakket) telt als 3. Zonder (bruikbaar) formaat beslist het bedrag; zonder
+    beide geldt 3, het veilige 'kan niet door de brievenbus'."""
+    try:
+        if fmt is not None and not pd.isna(fmt):
+            f = int(fmt)
+            if f == 1:
+                return 1
+            if f in (2, 3):
+                return 3
+            if f == 4:
+                return 4
+    except (TypeError, ValueError):
+        pass
+    derived = shipping_format_for_new_cost(cost, *get_shipping_costs())
+    return derived if derived in (1, 3, 4) else 3
+
+
+def shipping_format_for_weight(weight_g):
+    """De klasse die het gewicht (plus verpakking) aangeeft: 4 vanaf 2 kg, 3 als het niet in een brievenbuspakje van 1 kg past, anders 1.
+    None als het gewicht onbekend is: dan beslist het gewicht niets."""
+    try:
+        w = int(weight_g or 0)
+    except (TypeError, ValueError):
+        return None
+    if w <= 0:
+        return None
+    pack_mail, pack_parcel = get_packaging_weights()
+    if w + pack_parcel >= PARCEL_MAX_G:
+        return 4
+    if w + pack_mail > MAILBOX_MAX_G:
+        return 3
+    return 1
+
+
+def shipping_cost_for_format(fmt):
+    """Het verzendbedrag van een klasse, uit de instellingen: brief (1), zwaar (4, anders pakketpost) of pakketpost (3)."""
+    briefpost, pakketpost = get_shipping_costs()
+    if fmt == 1:
+        return round(float(briefpost), 2)
+    if fmt == 4:
+        return get_heavy_shipping_cost() or round(float(pakketpost), 2)
+    return round(float(pakketpost), 2)
+
+
 def shipping_class_for_weight(weight_g):
     """
     De verzendklasse die het gewicht MINIMAAL vraagt: 'heavy' (zwaar pakket, 2 kg of meer inclusief verpakking), 'parcel'
@@ -3596,9 +3655,10 @@ def autofill_book_fields_from_isbn(isbn):
     briefpost_eur, pakketpost_eur = get_shipping_costs()
     _, shipping_cost, _ = determine_busstuk(None, None, briefpost_eur, pakketpost_eur)
     # Is het gewicht bekend en zwaar genoeg voor een hogere klasse (zie shipping_class_for_weight), dan volgt het bedrag daarvan.
-    _class_cost = shipping_cost_for_class(shipping_class_for_weight(fields.get("weight_g")), briefpost_eur, pakketpost_eur)
-    if _class_cost is not None:
-        shipping_cost = max(shipping_cost, _class_cost)
+    # Verzendklasse: het gewicht (met verpakking) bepaalt hem; zonder gewicht 'kan niet door brievenbus, onder 2 kg' (het veilige).
+    _fmt = shipping_format_for_weight(fields.get("weight_g")) or 3
+    fields["shipping_format"] = _fmt
+    shipping_cost = shipping_cost_for_format(_fmt)
     fields["shipping_cost"] = shipping_cost
 
     # De prijssuggestie op basis van Bol (zie hierboven): Bol's laagste prijs, min
