@@ -1385,6 +1385,8 @@ def save_book_edits(book_id, fields, user_short_name=None, previous_values=None)
                     if new_format is not None:
                         db_fields["shipping_format"] = new_format
 
+            # numpy/pandas-waarden (bijv. numpy.int64) kent psycopg2 niet: Postgres leest ze als 'numpy.int64(1)' -> InvalidSchemaName
+            db_fields = {k: (v.item() if hasattr(v, "item") and not isinstance(v, (str, bytes)) else v) for k, v in db_fields.items()}
             set_clause = ", ".join(f"{col} = %({col})s" for col in db_fields)
             if "amount" in db_fields:
                 # Gaat de voorraad in de app van 0 (of leeg) omhoog, dan zet de sync het boek ook bij Bol weer klaar.
