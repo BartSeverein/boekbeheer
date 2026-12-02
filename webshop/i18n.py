@@ -359,6 +359,20 @@ COUNTRY_NAMES = {
     "PT": ("Portugal", "Portugal", "Portugal", "Portugal"),
     "GB": ("Verenigd Koninkrijk", "United Kingdom", "Vereinigtes Königreich", "Royaume-Uni"),
     "CH": ("Zwitserland", "Switzerland", "Schweiz", "Suisse"),
+    "BG": ("Bulgarije", "Bulgaria", "Bulgarien", "Bulgarie"),
+    "CY": ("Cyprus", "Cyprus", "Zypern", "Chypre"),
+    "EE": ("Estland", "Estonia", "Estland", "Estonie"),
+    "FI": ("Finland", "Finland", "Finnland", "Finlande"),
+    "GR": ("Griekenland", "Greece", "Griechenland", "Grèce"),
+    "HU": ("Hongarije", "Hungary", "Ungarn", "Hongrie"),
+    "HR": ("Kroatië", "Croatia", "Kroatien", "Croatie"),
+    "LV": ("Letland", "Latvia", "Lettland", "Lettonie"),
+    "LT": ("Litouwen", "Lithuania", "Litauen", "Lituanie"),
+    "MT": ("Malta", "Malta", "Malta", "Malte"),
+    "RO": ("Roemenië", "Romania", "Rumänien", "Roumanie"),
+    "SI": ("Slovenië", "Slovenia", "Slowenien", "Slovénie"),
+    "SK": ("Slowakije", "Slovakia", "Slowakei", "Slovaquie"),
+    "CZ": ("Tsjechië", "Czechia", "Tschechien", "Tchéquie"),
 }
 
 BOOK_LANGUAGES = {  # taalcode (zoals in de database, bijv. NL, de) -> (nl, en, de, fr)
