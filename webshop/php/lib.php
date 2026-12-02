@@ -104,6 +104,7 @@ function clean_text($s, $max) {
 // Spanje: Canarische Eilanden (35, 38), Ceuta (51) en Melilla (52). Denemarken: Faeröer (FO-..., 3 cijfers) en Groenland (39xx).
 // Frankrijk: overzeese gebieden (97xxx en 981xx-989xx; 98000 is Monaco en valt onder de Franse btw). Portugal: Madeira en de Azoren
 // (alle postcodes die met 9 beginnen). Finland: Åland (22xxx). Italië: Livigno (23030) en Campione d'Italia (22061).
+// Duitsland: Helgoland (27498) en Büsingen (78266). Griekenland: de Athos (63086).
 // Dezelfde regel staat nergens anders: de controle gebeurt op de server, de klant krijgt de melding bij het afrekenen.
 function postcode_blocked($country, $postcode) {
     $pc = strtoupper(preg_replace('/[\s\-]/', '', (string)$postcode));
@@ -128,6 +129,14 @@ function postcode_blocked($country, $postcode) {
     if ($country === 'FI') {
         $pc = preg_replace('/^(FI|AX)/', '', $pc);
         return preg_match('/^22\d{3}$/', $pc) === 1;
+    }
+    if ($country === 'DE') {
+        $pc = preg_replace('/^DE/', '', $pc);
+        return in_array($pc, ['27498', '78266'], true);
+    }
+    if ($country === 'GR') {
+        $pc = preg_replace('/^(GR|EL)/', '', $pc);
+        return $pc === '63086';
     }
     if ($country === 'IT') {
         $pc = preg_replace('/^IT/', '', $pc);
