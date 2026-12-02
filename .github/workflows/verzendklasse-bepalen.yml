@@ -1,0 +1,41 @@
+name: Verzendklasse bepalen voor alle boeken (op gewicht)
+
+# Deelt alle bestaande boeken in een van de drie verzendklassen in (zie verzendklasse_bepalen.py).
+# Met proef = "ja" wordt er niets opgeslagen; je ziet dan hoeveel boeken omhoog, omlaag of gelijk gaan.
+on:
+  workflow_dispatch:
+    inputs:
+      proef:
+        description: 'Zet op "ja" voor een proefrun (niets opslaan)'
+        required: false
+        type: string
+        default: "ja"
+      aantal:
+        description: "Maximaal aantal te wijzigen boeken (leeg of 0 = alle)"
+        required: false
+        type: string
+        default: "0"
+
+jobs:
+  klasse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Verzendklasse bepalen
+        run: |
+          ARGS=""
+          if [ "$PROEF" = "ja" ]; then ARGS="--dry-run"; elif [ -n "$AANTAL" ] && [ "$AANTAL" != "0" ]; then ARGS="--limit $AANTAL"; fi
+          python verzendklasse_bepalen.py $ARGS
+        env:
+          PROEF: ${{ github.event.inputs.proef }}
+          AANTAL: ${{ github.event.inputs.aantal }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
