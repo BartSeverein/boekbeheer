@@ -1,0 +1,50 @@
+name: Gewicht aanvullen (Bol, Open Library, ISBNdb)
+
+# Vult books.weight_g aan (draai eerst boeken_gewicht.sql in Supabase). Raakt alleen die ene kolom aan.
+# Met proef = "ja" wordt er niets opgeslagen en worden 20 voorbeelden getoond.
+on:
+  workflow_dispatch:
+    inputs:
+      proef:
+        description: 'Zet op "ja" voor een proefrun (niets opslaan, eerste 20 boeken tonen)'
+        required: false
+        type: string
+        default: "ja"
+      aantal:
+        description: "Maximaal aantal boeken (leeg of 0 = alle)"
+        required: false
+        type: string
+        default: "500"
+      isbndb:
+        description: "Maximaal aantal ISBNdb-opzoekingen (0 = ISBNdb niet gebruiken)"
+        required: false
+        type: string
+        default: "0"
+
+jobs:
+  gewicht:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Gewicht aanvullen
+        run: |
+          ARGS="--isbndb-max ${ISBNDB:-0}"
+          if [ "$PROEF" = "ja" ]; then ARGS="$ARGS --dry-run --limit 20"; elif [ -n "$AANTAL" ] && [ "$AANTAL" != "0" ]; then ARGS="$ARGS --limit $AANTAL"; fi
+          python gewicht_aanvullen.py $ARGS
+        env:
+          PROEF: ${{ github.event.inputs.proef }}
+          AANTAL: ${{ github.event.inputs.aantal }}
+          ISBNDB: ${{ github.event.inputs.isbndb }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BOL_CLIENT_ID: ${{ secrets.BOL_CLIENT_ID }}
+          BOL_CLIENT_SECRET: ${{ secrets.BOL_CLIENT_SECRET }}
+          ISBNDB_API_KEY: ${{ secrets.ISBNDB_API_KEY }}
