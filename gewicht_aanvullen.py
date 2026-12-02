@@ -7,7 +7,7 @@ books.weight_estimated = TRUE gezet. Het schrijft ALLEEN naar books.weight_g en 
 boeken_gewicht.sql). Verzendkosten en klasse worden hier NIET aangepast: boeken waarvan de klasse te laag is voor het
 gewicht vind je op Boekdetails met het filter "Verzendkosten te laag voor het gewicht".
 
-Boeken zonder gevonden gewicht krijgen eerst 0. Boeken met gewicht 0 en nog zonder schatting worden bij elke run opnieuw
+Boeken zonder gevonden gewicht krijgen eerst 0. Boeken zonder geldig 13-cijferig ISBN worden niet opgezocht, alleen geschat. Boeken met gewicht 0 en nog zonder schatting worden bij elke run opnieuw
 bekeken voor een schatting (zonder aanroepen naar Bol of Open Library), zodat ze ook worden geschat als de pagina's later
 bekend worden.
 
@@ -143,8 +143,7 @@ def main():
         # (alleen opnieuw schatten, geen aanroepen naar Bol of Open Library).
         cur.execute("""SELECT id, ean, short_description, pages, shipping_cost, weight_g FROM books
                        WHERE COALESCE(amount, 0) > 0
-                         AND (weight_g IS NULL OR (weight_g = 0 AND weight_estimated IS NULL))
-                         AND ean ~ '^[0-9]{13}$' ORDER BY id""")
+                         AND (weight_g IS NULL OR (weight_g = 0 AND weight_estimated IS NULL)) ORDER BY id""")
         todo = list(cur.fetchall())
     if args.limit:
         todo = todo[:args.limit]
@@ -154,7 +153,8 @@ def main():
     errors = 0
     for n, r in enumerate(todo, 1):
         grams, source = None, None
-        if r["weight_g"] is None:    # nog niet opgezocht: Bol, dan Open Library
+        has_isbn = bool(re.fullmatch(r"[0-9]{13}", str(r["ean"] or "")))
+        if r["weight_g"] is None and has_isbn:    # nog niet opgezocht: Bol, dan Open Library (zonder geldig ISBN alleen schatten)
             g, status = from_bol(r["ean"])
             if status == "error":
                 errors += 1
