@@ -2645,6 +2645,7 @@ WEIGHT_PLAUSIBLE_G = (20, 10000)   # buiten dit bereik is een gevonden gewicht v
 PACKAGING_DEFAULT_MAIL_G = 70       # envelop voor een brievenbuspakje
 PACKAGING_DEFAULT_PARCEL_G = 150    # doos of envelop voor een pakje
 MAILBOX_MAX_G = 1000                # een brievenbuspakje weegt hooguit 1 kg
+MAILBOX_MAX_BOOK_G = 600            # het gewicht kiest alleen de brievenbus voor boeken tot 600 g: zwaardere boeken zijn vaak te dik (max 3,2 cm)
 PARCEL_MAX_G = 2000                 # vanaf 2 kg is het een zwaar pakket
 
 _WEIGHT_UNITS = (
@@ -2780,7 +2781,7 @@ def shipping_format_for_weight(weight_g):
     pack_mail, pack_parcel = get_packaging_weights()
     if w + pack_parcel >= PARCEL_MAX_G:
         return 4
-    if w + pack_mail > MAILBOX_MAX_G:
+    if w + pack_mail > MAILBOX_MAX_G or w > MAILBOX_MAX_BOOK_G:
         return 3
     return 1
 
