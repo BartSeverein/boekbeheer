@@ -2781,8 +2781,10 @@ def shipping_format_for_weight(weight_g):
     pack_mail, pack_parcel = get_packaging_weights()
     if w + pack_parcel >= PARCEL_MAX_G:
         return 4
-    if w + pack_mail > MAILBOX_MAX_G or w > MAILBOX_MAX_BOOK_G:
+    if w + pack_mail > MAILBOX_MAX_G:
         return 3
+    if w > MAILBOX_MAX_BOOK_G:
+        return None   # 600 g tot net onder 1 kg: te dik om op gewicht naar de brievenbus te sturen, maar ook niet zeker te zwaar
     return 1
 
 
