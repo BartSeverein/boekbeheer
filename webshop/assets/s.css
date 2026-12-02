@@ -61,6 +61,8 @@ td,th{padding:.5rem .3rem;border-bottom:1px solid var(--line);text-align:left;ve
 .ci{display:flex;align-items:center;gap:.6rem}.ci img{display:block;height:48px;width:auto;border-radius:.2rem}
 .promo{background:var(--card);border-bottom:1px solid var(--line);text-align:center;font-size:.9rem;padding:.35rem 1rem}
 td.n{text-align:right;white-space:nowrap}
+th.n{text-align:right}
+table.rates{margin:.8rem 0 1.2rem;font-size:.95rem}
 .f{display:grid;gap:.7rem;max-width:30rem}
 .f label{display:grid;gap:.2rem;font-size:.9rem}
 .f .row{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
