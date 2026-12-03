@@ -142,6 +142,8 @@ EN.update({
     'Zoek op Abebooks': 'Search on Abebooks',
     'Titel *': 'Title *',
     'Auteur': 'Author',
+    'Auteur (vorm: Achternaam, Voornaam)': 'Author (format: Last name, First name)',
+    'De prijs op Bol is hetzelfde als op de andere platformen. Pas de Bol-prijs aan en neem daarin de verzendkosten (ongeveer 4 of 7 euro) en de commissie mee. Er is niets opgeslagen.': 'The price on Bol is the same as on the other platforms. Adjust the Bol price and include the shipping costs (about 4 or 7 euros) and the commission. Nothing has been saved.',
     'Uitgever': 'Publisher',
     'Prijs webshop en Boekwinkeltjes (€) *': 'Price webshop and Boekwinkeltjes (€) *',
     'Verzendkosten webshop en Boekwinkeltjes (€)': 'Shipping costs webshop and Boekwinkeltjes (€)',
