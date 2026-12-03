@@ -712,7 +712,7 @@ else:
                 col_a, col_b = st.columns(2)
                 with col_a:
                     edit_title = st.text_input(t('Titel'), value=_s(b["title"]), key=f"{edit_prefix}_title")
-                    edit_author = st.text_input(t('Auteur'), value=_s(b["author"]), key=f"{edit_prefix}_author")
+                    edit_author = st.text_input(t('Auteur (vorm: Achternaam, Voornaam)'), value=_s(b["author"]), key=f"{edit_prefix}_author")
 
                     known_publishers = get_known_publishers()
                     current_publisher = _s(b["publisher"])
@@ -855,20 +855,30 @@ else:
 
                 submitted = st.form_submit_button(t('Opslaan'), type="primary")
 
-            if submitted and int(edit_amount) > 0 and not (edit_category1 or "").strip():
-                st.error(t('Categorie 1 is verplicht voor een voorradig boek: zonder categorie is het boek in de webshop niet te vinden via de categorieën.'))
-                submitted = False
-
-            if submitted and not (edit_price and float(edit_price) > 0):
-                st.error(t('De prijs moet groter zijn dan €0: Boekwinkeltjes weigert een boek zonder prijs. Er is niets opgeslagen.'))
-                submitted = False
-
-            # Minimumprijs: een prijs onder €3,95 mag niet worden opgeslagen. Staat een bestaand boek al onder die prijs
-            # en blijft de prijs gelijk, dan kun je gewoon andere velden (zoals de locatie) blijven aanpassen.
-            _oude_prijs = float(b["price"]) if pd.notna(b["price"]) else None
-            if submitted and float(edit_price) < MIN_PRIJS and (_oude_prijs is None or round(float(edit_price), 2) != round(_oude_prijs, 2)):
-                st.error(t("De prijs is te laag: het minimum is €{0}. Er is niets opgeslagen.", f"{MIN_PRIJS:.2f}".replace(".", ",")))
-                submitted = False
+            # Alle fouten in één keer tonen, zodat je niet steeds opnieuw hoeft op te slaan om de volgende te zien.
+            if submitted:
+                _fouten = []
+                if int(edit_amount) > 0 and not (edit_category1 or "").strip():
+                    _fouten.append(t('Categorie 1 is verplicht voor een voorradig boek: zonder categorie is het boek in de webshop niet te vinden via de categorieën.'))
+                # Minimumprijs: een prijs onder €3,95 mag niet worden opgeslagen. Staat een bestaand boek al onder die prijs
+                # en blijft de prijs gelijk, dan kun je gewoon andere velden (zoals de locatie) blijven aanpassen.
+                _oude_prijs = float(b["price"]) if pd.notna(b["price"]) else None
+                if not (edit_price and float(edit_price) > 0):
+                    _fouten.append(t('De prijs moet groter zijn dan €0: Boekwinkeltjes weigert een boek zonder prijs. Er is niets opgeslagen.'))
+                elif float(edit_price) < MIN_PRIJS and (_oude_prijs is None or round(float(edit_price), 2) != round(_oude_prijs, 2)):
+                    _fouten.append(t("De prijs is te laag: het minimum is €{0}. Er is niets opgeslagen.", f"{MIN_PRIJS:.2f}".replace(".", ",")))
+                # Bol-prijs gelijk aan de webshopprijs: alleen blokkeren als je een van beide prijzen nu wijzigt; een bestaand boek
+                # dat al zo staat kun je dus nog wel verder aanpassen (locatie e.d.).
+                if (isbn_present and not bol_unsuitable and edit_shipping_cost_bol is not None and edit_price
+                        and round(float(edit_shipping_cost_bol), 2) == round(float(edit_price), 2)):
+                    _bol_oud = float(b["shipping_cost_bol"]) if pd.notna(b["shipping_cost_bol"]) else None
+                    if (_bol_oud is None or round(_bol_oud, 2) != round(float(edit_shipping_cost_bol), 2)
+                            or _oude_prijs is None or round(_oude_prijs, 2) != round(float(edit_price), 2)):
+                        _fouten.append(t('De prijs op Bol is hetzelfde als op de andere platformen. Pas de Bol-prijs aan en neem daarin de verzendkosten (ongeveer 4 of 7 euro) en de commissie mee. Er is niets opgeslagen.'))
+                for _f in _fouten:
+                    st.error(_f)
+                if _fouten:
+                    submitted = False
 
             if submitted:
                 final_publisher = new_publisher_text.strip() or chosen_publisher_option

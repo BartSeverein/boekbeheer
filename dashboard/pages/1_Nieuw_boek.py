@@ -490,7 +490,7 @@ CAT1_VALUES = [""] + [value for value, _ in CATEGORY1_OPTIONS]
 
 with col_a:
     title = st.text_input(t('Titel *'), key=k("title"))
-    author = st.text_input(t('Auteur'), key=k("author"))
+    author = st.text_input(t('Auteur (vorm: Achternaam, Voornaam)'), key=k("author"))
 
     pub_options = [NEW_PUBLISHER_SENTINEL] + known_publishers
     chosen_publisher_option = st.selectbox(t('Uitgever'), pub_options, key=k("publisher_dd"))
@@ -743,12 +743,19 @@ def image_section():
 image_section()
 
 if st.button(t('Boek toevoegen'), type="primary", key="new_book_submit"):
+    # Alle fouten in één keer tonen, zodat je niet steeds opnieuw hoeft op te slaan om de volgende te zien.
+    _fouten = []
     if not title or price <= 0:
-        st.error(t('Titel en een prijs groter dan €0 zijn verplicht.'))
+        _fouten.append(t('Titel en een prijs groter dan €0 zijn verplicht.'))
     elif price < MIN_PRIJS:
-        st.error(t("De prijs is te laag: het minimum is €{0}. Er is niets opgeslagen.", f"{MIN_PRIJS:.2f}".replace(".", ",")))
-    elif st.session_state.get(k("category1"), "(leeg)") in ("(leeg)", ""):
-        st.error(t('Categorie 1 is verplicht: zonder categorie is het boek in de webshop niet te vinden via de categorieën.'))
+        _fouten.append(t("De prijs is te laag: het minimum is €{0}. Er is niets opgeslagen.", f"{MIN_PRIJS:.2f}".replace(".", ",")))
+    if st.session_state.get(k("category1"), "(leeg)") in ("(leeg)", ""):
+        _fouten.append(t('Categorie 1 is verplicht: zonder categorie is het boek in de webshop niet te vinden via de categorieën.'))
+    if isbn_present and not bol_unsuitable and shipping_cost_bol is not None and price > 0 and round(float(shipping_cost_bol), 2) == round(float(price), 2):
+        _fouten.append(t('De prijs op Bol is hetzelfde als op de andere platformen. Pas de Bol-prijs aan en neem daarin de verzendkosten (ongeveer 4 of 7 euro) en de commissie mee. Er is niets opgeslagen.'))
+    if _fouten:
+        for _f in _fouten:
+            st.error(_f)
     else:
         if chosen_publisher_option == NEW_PUBLISHER_SENTINEL and publisher.strip():
             add_known_publisher(publisher)
