@@ -21,7 +21,7 @@ from i18n import t
 CONDITIONS = [
     ("New in plastic", "nieuw in plastic"),
     ("Like new", "in nieuwstaat"),
-    ("Used", "gebruikt"),
+    ("Good (normal used condition)", ""),   # niets opslaan: 'tweedehands' staat er al, en zonder woord geeft Bol 'goed'
     ("Traces of use", "met leessporen"),
 ]
 BINDINGS = [("Hardcover", "gebonden"), ("Paperback", "paperback")]
