@@ -1090,7 +1090,7 @@ def pull_bol_orders():
 
                     # Heeft deze bestelling al een titel en prijs, uit het eigen boek of uit een eerdere sync? Zo niet,
                     # dan eenmalig bij Bol opvragen (beperkt per run).
-                    cur.execute("SELECT book_title, book_price FROM orders WHERE id = %(id)s", {"id": local_id})
+                    cur.execute("SELECT book_title, book_price, status, stock_adjusted FROM orders WHERE id = %(id)s", {"id": local_id})
                     existing = cur.fetchone()
                     have_title = bool(title) or bool(existing and existing["book_title"])
                     have_price = price is not None or bool(existing and existing["book_price"] is not None)
@@ -1140,6 +1140,12 @@ def pull_bol_orders():
                             "ean": ean,
                         },
                     )
+                    # Een verkoop die al in de voorraad was verwerkt en nu definitief geannuleerd is: het boek ligt er nog, dus de
+                    # voorraad gaat weer +1. Dit gebeurt precies één keer: stock_adjusted gaat daarbij terug naar FALSE, en een order
+                    # die al CANCELLED was toen hij binnenkwam (of al eerder is teruggeboekt) voldoet niet aan deze voorwaarde.
+                    if (status == "CANCELLED" and existing and existing["status"] != "CANCELLED"
+                            and existing["stock_adjusted"] and book_id):
+                        _restock_cancelled_bol_sale(cur, local_id, book_id)
                     count += 1
         conn.commit()
         detail = f"{count} {_n(count, 'order', 'orders')} verwerkt"
@@ -4026,6 +4032,29 @@ def _ensure_bol_condition_columns(conn):
             cur.execute("ALTER TABLE bol_offer_mapping ADD COLUMN IF NOT EXISTS condition_state TEXT")
     conn.commit()
     _BOL_CONDITION_COLUMNS_CHECKED = True
+
+
+def _restock_cancelled_bol_sale(cur, order_id, book_id):
+    """Boekt de voorraad van een geannuleerde Bol-verkoop terug (+1, ook naar Boekwinkeltjes) en zet de order weer op
+    'niet verwerkt'. Stond het boek op 0, dan krijgt het ook de vlag bol_restock, zodat de Bol-aanbieding weer beschikbaar komt.
+    De aanroeper commit."""
+    cur.execute("SELECT amount, price FROM books WHERE id = %(id)s", {"id": book_id})
+    book_row = cur.fetchone()
+    if book_row:
+        old_amount = int(book_row["amount"] or 0)
+        new_amount = old_amount + 1
+        cur.execute("UPDATE books SET amount = %(a)s WHERE id = %(id)s", {"a": new_amount, "id": book_id})
+        if old_amount <= 0:
+            ensure_bol_restock_column(cur.connection)   # eerst kijken of de kolom bestaat (een fout zou de transactie afbreken)
+            cur.execute("UPDATE books SET bol_restock = TRUE WHERE id = %(id)s", {"id": book_id})
+        try:
+            payload = {"amount": new_amount}
+            if book_row["price"] is not None:
+                payload["price"] = float(book_row["price"])
+            api_client.update_book(book_id, payload)
+        except Exception:
+            cur.execute("UPDATE books SET pending_push = TRUE WHERE id = %(id)s", {"id": book_id})   # de gewone push pakt het op
+    cur.execute("UPDATE orders SET stock_adjusted = FALSE WHERE id = %(id)s", {"id": order_id})
 
 
 def _process_new_bol_sales(conn):
