@@ -1336,6 +1336,14 @@ def _ensure_weight_column(cur):
         _WEIGHT_COLUMN_CHECKED = True
 
 
+def _strip_title_author(fields):
+    """Spaties voor en na de titel en de auteursnaam gaan er altijd af, bij elke manier van opslaan (ook bulk)."""
+    for key in ("title", "author"):
+        if isinstance(fields.get(key), str):
+            fields[key] = fields[key].strip()
+    return fields
+
+
 def save_book_edits(book_id, fields, user_short_name=None, previous_values=None):
     """
     Slaat handmatige wijzigingen aan een bestaand boek op in Supabase en zet
@@ -1347,7 +1355,7 @@ def save_book_edits(book_id, fields, user_short_name=None, previous_values=None)
     daartegen vergeleken (in plaats van een verse databasequery), zodat een
     tussentijdse sync nooit een vals-positieve wijziging kan opleveren.
     """
-    fields = {k: v for k, v in fields.items() if k in EDITABLE_BOOK_FIELDS}
+    fields = _strip_title_author({k: v for k, v in fields.items() if k in EDITABLE_BOOK_FIELDS})
     if not fields:
         return
     conn = psycopg2.connect(get_db_url())
@@ -1424,7 +1432,7 @@ def create_new_book_draft(fields, user_short_name=None):
     (of 'Sync boeken nu') maakt 'm echt aan en vervangt het tijdelijke id door
     het echte. Geeft het tijdelijke id terug.
     """
-    fields = {k: v for k, v in fields.items() if k in EDITABLE_BOOK_FIELDS}
+    fields = _strip_title_author({k: v for k, v in fields.items() if k in EDITABLE_BOOK_FIELDS})
     # Zonder verzendformaat kan Boekwinkeltjes het boek niet verkopen: afleiden uit de verzendkosten.
     if fields.get("shipping_format") is None and fields.get("shipping_cost") is not None:
         derived_format = shipping_format_for_new_cost(fields["shipping_cost"], *get_shipping_costs())
