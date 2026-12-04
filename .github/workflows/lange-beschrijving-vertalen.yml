@@ -1,0 +1,43 @@
+name: Engelse lange beschrijvingen vertalen (DeepL)
+
+# Vertaalt Engelstalige lange beschrijvingen naar het Nederlands. De Engelse tekst blijft bewaard in shop_translations.
+# Met proef = "ja" wordt er niets opgeslagen en worden 10 voorbeelden getoond.
+on:
+  workflow_dispatch:
+    inputs:
+      proef:
+        description: 'Zet op "ja" voor een proefrun (niets opslaan, eerste 10 boeken tonen)'
+        required: false
+        type: string
+        default: "ja"
+      aantal:
+        description: "Maximaal aantal boeken (leeg of 0 = alle)"
+        required: false
+        type: string
+        default: "50"
+
+jobs:
+  vertalen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Vertalen
+        run: |
+          ARGS=""
+          if [ "$PROEF" = "ja" ]; then ARGS="--dry-run --limit 10"; elif [ -n "$AANTAL" ] && [ "$AANTAL" != "0" ]; then ARGS="--limit $AANTAL"; fi
+          python lange_beschrijving_vertalen.py $ARGS
+        env:
+          PROEF: ${{ github.event.inputs.proef }}
+          AANTAL: ${{ github.event.inputs.aantal }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          WEBSHOP_DEEPL_KEY: ${{ secrets.WEBSHOP_DEEPL_KEY }}
+          DEEPL_API_KEY: ${{ secrets.DEEPL_API_KEY }}
