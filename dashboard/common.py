@@ -3757,7 +3757,9 @@ def queued_row_text(book):
     'Titel — Auteur — ISBN 978… (Bart, 0413R)': tussen haakjes wie het boek heeft toegevoegd en waar het ligt.
     Is een van beide niet bekend, dan staat alleen de andere er; zijn ze allebei onbekend, dan geen haakjes.
     """
-    text = f"**{book['title'] or t('(geen titel)')}** — {book['author'] or '–'} — ISBN {book['ean'] or '–'}"
+    # Spaties voor of na de titel (die komen uit het bulk-bestand) breken de vetgedrukte opmaak: dan staan de ** letterlijk in beeld.
+    title = " ".join(str(book['title'] or "").split()) or t('(geen titel)')
+    text = f"**{title}** — {book['author'] or '–'} — ISBN {book['ean'] or '–'}"
     location = book.get("location")
     location = str(location).strip() if location is not None else ""
     details = [part for part in (book.get("added_by"), location) if part]
