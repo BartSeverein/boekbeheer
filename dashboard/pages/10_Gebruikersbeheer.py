@@ -214,7 +214,9 @@ if my_user or (is_admin and users):
         st.caption(t('Aantal toegevoegde boeken per gebruiker, {0}. Alleen de beheerder ziet deze grafiek.', toelichting))
         _cols = {}
         # iedereen die ooit iets heeft ingevoerd, ook oud-gebruikers; wie nooit invoert (zoals Lem) blijft weg
-        _inputters = sorted(log_df["user"].dropna().unique(), key=str.lower)
+        _full_lc = {u["short_name"]: (u.get("full_name") or "").lower() for u in users}
+        _inputters = sorted((x for x in log_df["user"].dropna().unique()
+                             if (_full_lc.get(x) or str(x)).lower().split(" ")[0] != "lem"), key=str.lower)  # Lem is hoster, geen invoerder
         for u in _inputters:
             mine = log_df[log_df["user"] == u]
             _cols[u] = mine.groupby("periode").size().reindex(index, fill_value=0)
