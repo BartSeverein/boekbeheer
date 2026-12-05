@@ -392,6 +392,9 @@ def render_books_added_admin_chart(users, key_prefix):
 
     st.caption(t('Aantal toegevoegde boeken per gebruiker, {0}. Alleen de beheerder ziet deze grafiek.', toelichting))
     # iedereen die ooit iets heeft ingevoerd, ook oud-gebruikers; wie nooit invoert (zoals Lem) blijft weg
+    # Lem is hoster en technisch beheerder, geen invoerder: zijn (test)boeken tellen niet mee.
+    _full = {u["short_name"]: (u.get("full_name") or "").lower() for u in (users or [])}
+    log_df = log_df[~log_df["user"].map(lambda c: (_full.get(c) or str(c)).lower().split(" ")[0] == "lem")]
     _inputters = sorted(log_df["user"].dropna().unique(), key=str.lower)
     if not _inputters:
         st.info(t('Nog geen boeken toegevoegd.'))
