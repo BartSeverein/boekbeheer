@@ -26,6 +26,7 @@ Gebruik:
     python main.py webshop-publish <full|catalog> [ja] [max_minuten]   # webshop: orders overnemen, site bouwen, via SFTP uploaden (zonder 'ja' een proefrun)
     python main.py send-daily-csv-export  # stuurt een e-mail met boeken.csv en orders.csv als back-up
     python main.py send-daily-todo        # stuurt de dagelijkse mail "Vandaag te doen in de boekwinkel" (met actuele aantallen)
+    python main.py send-weekly-status     # maakt de wekelijkse status-PDF met alle grafieken van Home (Dropbox /Status + e-mail)
 """
 
 import re
@@ -234,6 +235,10 @@ def main():
         import daily_todo
         daily_todo.run()
         print("Dagelijkse to-do-mail verstuurd.")
+    elif command == "send-weekly-status":
+        import weekly_status
+        weekly_status.run()
+        print("Wekelijkse status-PDF klaar.")
     else:
         print(f"Onbekend commando: {command}")
         print(__doc__)
