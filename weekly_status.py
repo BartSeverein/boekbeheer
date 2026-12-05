@@ -83,7 +83,23 @@ def figure_png(fig):
     """Figuur als PNG met witte achtergrond (met kaleido)."""
     import plotly.io as pio
 
-    fig.update_layout(template="plotly_white", paper_bgcolor="white", plot_bgcolor="white", font=dict(color="#222222"))
+    # Streamlit zet de standaardkleuren van het thema pas in de browser; zonder die kleuren worden staven zwart. Daarom hier zelf
+    # het standaardpalet van Streamlit invullen, voor staven en lijnen zonder eigen kleur.
+    palette = ["#83C9FF", "#0068C9", "#FF2B2B", "#FFABAB", "#29B09D", "#7DEFA1", "#FF8700", "#FFD16A"]
+    fig.update_layout(template="plotly_white", paper_bgcolor="white", plot_bgcolor="white", font=dict(color="#222222"),
+                      colorway=palette)
+    blackish = (None, "black", "#000", "#000000")
+    for i, trace in enumerate(fig.data):
+        colour = palette[i % len(palette)]
+        if trace.type == "bar":
+            current = trace.marker.color
+            if isinstance(current, str) or current is None:
+                if (current.lower() if isinstance(current, str) else None) in blackish:
+                    trace.marker.color = colour
+        elif trace.type == "scatter":
+            current = trace.line.color
+            if (current.lower() if isinstance(current, str) else None) in blackish:
+                trace.line.color = colour
     height = int(fig.layout.height or 450)
     return pio.to_image(fig, format="png", width=CHART_WIDTH_PX, height=height, scale=SCALE), CHART_WIDTH_PX / height
 
