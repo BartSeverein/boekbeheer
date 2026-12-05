@@ -35,13 +35,13 @@ def week_labels(today=None):
 
 
 def _walk(block):
-    """Alle elementen van een AppTest-boom in schermvolgorde (ook die in kolommen en uitklappers)."""
+    """Alle elementen van een AppTest-boom in schermvolgorde, ook die in kolommen (st.columns) en uitklappers."""
     children = getattr(block, "children", None)
-    if children is None:
+    if not isinstance(children, dict):
         return
     for key in sorted(children):
         el = children[key]
-        if getattr(el, "children", None) is not None and not hasattr(el, "proto"):
+        if isinstance(getattr(el, "children", None), dict):   # een blok (kolom, uitklapper, ...): erin kijken
             yield from _walk(el)
         else:
             yield el
