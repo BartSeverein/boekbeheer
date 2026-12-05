@@ -22,6 +22,9 @@ from common import (
     count_books_without_shipping_format,
     get_queued_books,
     queued_counts,
+    get_books_awaiting_admin,
+    render_books_added_admin_chart,
+    get_users_with_stats,
     current_user_short_name,
     load_orders,
     load_revenue_history,
@@ -189,12 +192,13 @@ except Exception:
     _queue_value = f"–/{n_queued}"  # wie wat heeft toegevoegd kon niet worden opgehaald; het totaal klopt wel
 col3.metric(t('Bulkwachtrij (ik/alles)'), _queue_value)
 
-if not books.empty:
-    bw_queue_mask = books["pending_create"].fillna(False).astype(bool) & books["push_enabled"].fillna(True).astype(bool)
-    n_bw_queue = int(bw_queue_mask.sum())
-else:
-    n_bw_queue = 0
-col4.metric(t('BW-wachtrij'), n_bw_queue)
+if can_see_finance:
+    # Boeken die gebruikers hebben ingevoerd en gecontroleerd, en nu wachten op vrijgave door de beheerder.
+    try:
+        _n_release = len(get_books_awaiting_admin())
+    except Exception:
+        _n_release = "–"
+    col4.metric(t('Vrijgeven (ik)'), _n_release)
 
 if not orders.empty:
     seven_days_ago = pd.Timestamp.now() - pd.Timedelta(days=7)
@@ -832,7 +836,12 @@ if can_see_finance:
         st.info(t('Nog geen orders om te tonen.'))
     else:
         st.plotly_chart(daily_fig, width="stretch")
-        st.caption(t('Aantal verkochte boeken (orders) per dag en platform. Geannuleerde orders, orders zonder reactie en retouren tellen niet mee. De groene lijn staat bij 10 verkochte boeken per dag.'))
+        st.caption(t('Aantal verkochte boeken (orders) per dag en platform. Geannuleerde orders, orders zonder reactie en retouren tellen niet mee. De groene lijn is het streefgetal.'))
+    st.divider()
+    try:
+        render_books_added_admin_chart(get_users_with_stats(), key_prefix="home")
+    except Exception as exc:
+        st.warning(t('Grafiek Boeken toegevoegd kon niet worden getoond: {0}', exc))
     st.divider()
 
 # ---------- Categorie-overzicht + Boeken per uitgever ----------

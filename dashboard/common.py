@@ -351,6 +351,87 @@ def get_books_added_log():
         conn.close()
 
 
+# Streefaantal toegevoegde boeken per week; voor de maandweergave is het daarvan omgerekend (geen streeflijn bij dagen).
+BOOKS_ADDED_TARGET_PER_WEEK = 175
+BOOKS_ADDED_TARGETS = {"Week": BOOKS_ADDED_TARGET_PER_WEEK,
+                       "Maand": round(BOOKS_ADDED_TARGET_PER_WEEK * 52 / 12)}
+
+
+def render_books_added_admin_chart(users, key_prefix):
+    """
+    'Boeken toegevoegd' zoals de beheerder die ziet: gestapelde staven per gebruiker (vaste blauwtinten per persoon),
+    per dag, week of maand (standaard week), met een groene lijn bij het streefgetal en de totalen eronder.
+    Gebruikt op Home en in Gebruikersbeheer; alleen aanroepen voor de beheerder.
+    """
+    import plotly.express as px
+
+    st.subheader(t('Boeken toegevoegd'))
+    periode = st.radio(t('Per'), ["Dag", "Week", "Maand"], index=1, horizontal=True, key=f"{key_prefix}_added_period", format_func=t)
+
+    log_rows = get_books_added_log()
+    log_df = pd.DataFrame([{"user": r["user_short_name"], "tijdstip": r["tijdstip"]} for r in log_rows], columns=["user", "tijdstip"])
+    log_df["tijdstip"] = pd.to_datetime(log_df["tijdstip"])
+
+    nu = pd.Timestamp.now(tz="Europe/Amsterdam").tz_localize(None).normalize()
+    if periode == "Dag":
+        aantal = 30
+        start = nu - pd.Timedelta(days=aantal - 1)
+        log_df["periode"] = log_df["tijdstip"].dt.normalize()
+        toelichting = "laatste 30 dagen"
+    elif periode == "Week":
+        aantal = 12
+        start = (nu - pd.Timedelta(days=nu.weekday())) - pd.Timedelta(weeks=aantal - 1)
+        log_df["periode"] = log_df["tijdstip"].dt.normalize() - pd.to_timedelta(log_df["tijdstip"].dt.weekday, unit="D")
+        toelichting = "laatste 12 weken (per maandag)"
+    else:
+        aantal = 12
+        start = nu.replace(day=1) - pd.DateOffset(months=aantal - 1)
+        log_df["periode"] = log_df["tijdstip"].dt.to_period("M").dt.to_timestamp()
+        toelichting = "laatste 12 maanden"
+    index = pd.date_range(start, nu, freq="D" if periode == "Dag" else ("7D" if periode == "Week" else "MS"))
+
+    st.caption(t('Aantal toegevoegde boeken per gebruiker, {0}. Alleen de beheerder ziet deze grafiek.', toelichting))
+    # iedereen die ooit iets heeft ingevoerd, ook oud-gebruikers; wie nooit invoert (zoals Lem) blijft weg
+    _inputters = sorted(log_df["user"].dropna().unique(), key=str.lower)
+    if not _inputters:
+        st.info(t('Nog geen boeken toegevoegd.'))
+        return
+    _df = pd.DataFrame({u: log_df[log_df["user"] == u].groupby("periode").size().reindex(index, fill_value=0) for u in _inputters},
+                       index=index)
+
+    # vaste kleur per persoon (op voornaam in de gebruikerslijst); anderen krijgen de overige tinten
+    _blues = ["#0B3C8C", "#83C9FF", "#1F77D0", "#4FA3E8", "#06245A", "#A9D8FF", "#2E5E9E", "#5BB4F0"]
+    _vast = {"bart": "#83C9FF", "lem": "#0B3C8C", "spike": "#1F77D0", "jules": "#4FA3E8"}
+    _by_full = {u["short_name"]: (u.get("full_name") or "").lower() for u in (users or [])}
+    _vrij = [c for c in _blues if c not in _vast.values()]
+    _kleuren = {}
+    for c in _df.columns:
+        _eerste = (_by_full.get(c) or c).lower().split(" ")[0]
+        _kleuren[c] = _vast.get(_eerste) or (_vrij.pop(0) if _vrij else "#7F7F7F")
+
+    _long = _df.reset_index(names="periode").melt(id_vars="periode", var_name="gebruiker", value_name="aantal")
+    fig = px.bar(_long, x="periode", y="aantal", color="gebruiker",
+                 category_orders={"gebruiker": list(_df.columns)}, color_discrete_map=_kleuren)
+    fig.update_traces(hovertemplate="%{x|%d-%m-%Y}<br>%{fullData.name}: %{y}<extra></extra>")
+    fig.update_layout(barmode="stack", xaxis_title=None, yaxis_title=None, legend_title_text=None,
+                      legend=dict(traceorder="reversed"), bargap=0.15, height=320)
+    if periode == "Dag":
+        fig.update_xaxes(tickformat="%d-%m", dtick=7 * 86400000)
+    elif periode == "Week":
+        fig.update_xaxes(tickformat="%d-%m", tickmode="array", tickvals=list(index))
+    else:
+        fig.update_xaxes(tickformat="%m-%Y", dtick="M1")
+    # Bij de dagweergave geen streeflijn: het streefgetal verschilt per dag (weekdag/weekend).
+    doel = BOOKS_ADDED_TARGETS.get(periode)
+    if doel:
+        fig.add_hline(y=doel, line_dash="solid", line_color="green", line_width=2, annotation_text=str(doel),
+                      annotation_position="top left", annotation_font_color="green")
+        fig.update_yaxes(range=[0, max(doel, int(_df.sum(axis=1).max())) * 1.1])
+    st.plotly_chart(fig, width="stretch")
+    _tot = ", ".join(f"{u}: {int(_df[u].sum())}" for u in _inputters)
+    st.caption(t('Totaal in deze periode') + ": " + _tot + (". " + t('De groene lijn is het streefgetal.') if doel else ""))
+
+
 TODO_EXTRAS_DDL = """
 CREATE TABLE IF NOT EXISTS todo_extras (
     id SERIAL PRIMARY KEY,
