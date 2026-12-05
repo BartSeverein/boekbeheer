@@ -93,26 +93,60 @@ def _latin1(text):
     return "".join(c for c in str(text) if ord(c) < 256 or c == "€").strip()
 
 
+LOGO = ROOT / "webshop" / "assets" / "logo.png"
+
+
 def build_pdf(title, charts, notes=()):
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import cm
+    from reportlab.pdfbase.pdfmetrics import stringWidth
     from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer
 
-    buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=1.8 * cm, rightMargin=1.8 * cm, topMargin=1.6 * cm, bottomMargin=1.6 * cm,
-                            title=_latin1(title), author="Boek- en kaartbeheersysteem")
-    h1 = ParagraphStyle("h1", fontName="Helvetica-Bold", fontSize=18, leading=22, textColor=colors.black, spaceAfter=4)
-    sub = ParagraphStyle("sub", fontName="Helvetica", fontSize=9, leading=11, textColor=colors.HexColor("#555555"), spaceAfter=10)
-    h2 = ParagraphStyle("h2", fontName="Helvetica-Bold", fontSize=12, leading=15, textColor=colors.black, spaceBefore=8, spaceAfter=3)
-    cap = ParagraphStyle("cap", fontName="Helvetica", fontSize=8, leading=10, textColor=colors.HexColor("#555555"), spaceAfter=8)
+    margin = 1.8 * cm
+    gray = colors.HexColor("#555555")
+    made = f"Gemaakt op {dt.datetime.now(TZ):%d-%m-%Y %H:%M}"
 
-    width = A4[0] - 3.6 * cm
-    story = [Paragraph(_latin1(title), h1),
-             Paragraph(f"Gemaakt op {dt.datetime.now(TZ):%d-%m-%Y %H:%M}", sub)]
-    for note in notes:
-        story.append(Paragraph(_latin1(note), cap))
+    def decorate(canvas, doc):
+        """Kop (logo links, titel en 'Gemaakt op' rechts ervan) en voet (gecentreerd paginanummer) op elke pagina."""
+        canvas.saveState()
+        page_w, page_h = A4
+        logo_h = 1.1 * cm
+        top = page_h - 1.3 * cm
+        text_x = margin
+        if LOGO.exists():
+            from PIL import Image as PILImage
+            with PILImage.open(LOGO) as im:
+                ratio = im.width / im.height
+            canvas.drawImage(str(LOGO), margin, top - logo_h, width=logo_h * ratio, height=logo_h, mask="auto")
+            text_x = margin + logo_h * ratio + 0.6 * cm
+        size = 13
+        text = _latin1(title)
+        while size > 8 and stringWidth(text, "Helvetica-Bold", size) > page_w - margin - text_x:
+            size -= 0.5
+        canvas.setFillColor(colors.black)
+        canvas.setFont("Helvetica-Bold", size)
+        canvas.drawString(text_x, top - 0.45 * cm, text)
+        canvas.setFillColor(gray)
+        canvas.setFont("Helvetica", 9)
+        canvas.drawString(text_x, top - 0.45 * cm - 0.5 * cm, made)
+        canvas.setStrokeColor(colors.HexColor("#DDDDDD"))
+        canvas.setLineWidth(0.5)
+        canvas.line(margin, top - logo_h - 0.25 * cm, page_w - margin, top - logo_h - 0.25 * cm)
+        canvas.setFillColor(gray)
+        canvas.setFont("Helvetica", 9)
+        canvas.drawCentredString(page_w / 2, 1.0 * cm, f"Pagina {doc.page}")
+        canvas.restoreState()
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=3.2 * cm, bottomMargin=1.8 * cm,
+                            title=_latin1(title), author="Boek- en kaartbeheersysteem")
+    h2 = ParagraphStyle("h2", fontName="Helvetica-Bold", fontSize=12, leading=15, textColor=colors.black, spaceBefore=8, spaceAfter=3)
+    cap = ParagraphStyle("cap", fontName="Helvetica", fontSize=8, leading=10, textColor=gray, spaceAfter=8)
+
+    width = A4[0] - 2 * margin
+    story = [Paragraph(_latin1(note), cap) for note in notes]
     for chart in charts:
         png, ratio = chart["png"], chart["ratio"]
         height = min(width / ratio, 12 * cm)
@@ -122,7 +156,7 @@ def build_pdf(title, charts, notes=()):
         else:
             block.append(Spacer(1, 6))
         story.append(KeepTogether(block))
-    doc.build(story)
+    doc.build(story, onFirstPage=decorate, onLaterPages=decorate)
     return buf.getvalue()
 
 
