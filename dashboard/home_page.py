@@ -1013,6 +1013,11 @@ def mollie_section():
     if payments.empty:
         st.info(t('Nog geen betalingen.'))
         return
+    # Verlopen betalingen (klant heeft niet betaald binnen de tijd) zijn ruis: die tonen we niet.
+    payments = payments[~payments["status"].str.startswith("Verlopen")]
+    if payments.empty:
+        st.info(t('Nog geen betalingen.'))
+        return
     paid = payments[payments["paid"]]
     m1, m2 = st.columns(2)
     m1.metric(t('Betaald in deze lijst'), _euro(paid["bedrag"].sum()))
@@ -1026,7 +1031,7 @@ def mollie_section():
         "Betaler": payments["betaler"],
     })
     st.dataframe(tdf(shown), hide_index=True, width="stretch")
-    st.caption(t('Bron: Mollie, de laatste 100 betalingen (nieuwste eerst), elke 5 minuten ververst. Testbestellingen vóór webshopbestelling #{0} worden niet getoond.', WEBSHOP_FIRST_REAL_ORDER))
+    st.caption(t('Bron: Mollie, de laatste 100 betalingen (nieuwste eerst), elke 5 minuten ververst. Testbestellingen vóór webshopbestelling #{0} en verlopen betalingen worden niet getoond.', WEBSHOP_FIRST_REAL_ORDER))
 
 
 if can_see_finance:

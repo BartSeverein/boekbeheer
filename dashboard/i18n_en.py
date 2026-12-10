@@ -81,7 +81,7 @@ EN.update({
     'Betalingen in Mollie': 'Payments in Mollie',
     'Betaald in deze lijst': 'Paid in this list',
     'Aantal betaalde betalingen': 'Number of paid payments',
-    'Bron: Mollie, de laatste 100 betalingen (nieuwste eerst), elke 5 minuten ververst. Testbestellingen vóór webshopbestelling #{0} worden niet getoond.': 'Source: Mollie, the last 100 payments (newest first), refreshed every 5 minutes. Test orders before webshop order #{0} are not shown.',
+    'Bron: Mollie, de laatste 100 betalingen (nieuwste eerst), elke 5 minuten ververst. Testbestellingen vóór webshopbestelling #{0} en verlopen betalingen worden niet getoond.': 'Source: Mollie, the last 100 payments (newest first), refreshed every 5 minutes. Test orders before webshop order #{0} and expired payments are not shown.',
     'Geen voorradige boeken gevonden.': 'No books in stock found.',
     'Klik op een rij om de boekdetails te openen. Gesorteerd op laatst toegevoegd; boeken die nog op het druppelsysteem wachten staan bovenaan.': 'Click a row to open the book details. Sorted by most recently added; books still waiting in the drip system are at the top.',
     'Klik op een rij om de orderdetails te openen. Gesorteerd op orderdatum.': 'Click a row to open the order details. Sorted by order date.',
