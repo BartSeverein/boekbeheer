@@ -5370,7 +5370,7 @@ def _webshop_authors_module():
 @st.cache_data(ttl=300, max_entries=5)
 def get_webshop_authors():
     """
-    Auteurs die nu een eigen pagina in de webshop hebben (minstens 3 boeken te koop): lijst van {"slug", "name", "count"}, meeste
+    Auteurs die nu een eigen pagina in de webshop hebben (minstens 3 boeken te koop, of 2 als ze al een pagina hadden): lijst van {"slug", "name", "count"}, meeste
     boeken eerst. Zelfde regels als de webshop (webshop/authors.py en de selectie van boeken in webshop/build.py).
     """
     df = load_books()
@@ -5384,7 +5384,17 @@ def get_webshop_authors():
         & df["price"].notna() & (df["price"] > 0) & df["title"].fillna("").astype(str).str.strip().ne("")
     )
     books = [{"id": int(r["id"]), "author": r["author"]} for _, r in df[ok].iterrows()]
-    _more, pages = _webshop_authors_module().build_authors(books)
+    _mod = _webshop_authors_module()
+    try:
+        _conn = psycopg2.connect(get_db_url())
+        try:
+            with _conn.cursor() as _cur:
+                _known = _mod.known_page_slugs(_cur)
+        finally:
+            _conn.close()
+    except Exception:
+        _known = set()
+    _more, pages = _mod.build_authors(books, known=_known)
     titles = {int(r["id"]): str(r["title"]) for _, r in df[ok].iterrows()}
     return sorted(({"slug": p["slug"], "name": p["name"], "count": len(p["books"]),
                     "titles": [titles.get(int(b if not isinstance(b, dict) else b.get("id")), "") for b in p["books"][:3]]} for p in pages),
