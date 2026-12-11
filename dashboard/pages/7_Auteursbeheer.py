@@ -1,10 +1,10 @@
 """
 pages/7_Auteursbeheer.py — Korte tekst per auteur voor de auteurspagina's van de webshop.
 
-Een auteur krijgt in de webshop een eigen pagina zodra er minstens 3 boeken van hem of haar te koop staan. Hier kun je per
+Een auteur krijgt in de webshop een eigen pagina zodra er minstens 3 boeken van hem of haar te koop staan, en houdt die zolang er nog 2 staan (bij 1 boek verdwijnt de pagina). Hier kun je per
 auteur een paar zinnen over de schrijver invullen; die komen op de pagina vóór een zin als "Er zijn 3 boeken van … in mijn webshop."
 De tekst gaat mee met de eerstvolgende volledige webshop-run en wordt daar ook in het Engels, Duits en Frans gezet.
-De teksten blijven bewaard, ook als een auteur door verkoop onder de 3 boeken komt en zijn pagina tijdelijk verdwijnt.
+De teksten blijven bewaard, ook als een auteur door verkoop op 1 boek komt en zijn pagina tijdelijk verdwijnt; bij 2 boeken is de pagina er weer.
 """
 
 from pathlib import Path
@@ -37,7 +37,7 @@ except Exception as exc:
 
 with_text = {a["slug"] for a in authors if (texts.get(a["slug"], {}).get("text") or "").strip()}
 st.markdown(
-    f"**{len(authors)}** auteurs hebben nu een pagina (3 of meer boeken), waarvan **{len(with_text)}** met een tekst "
+    f"**{len(authors)}** auteurs hebben nu een pagina (3 of meer boeken, of 2 als er al een pagina was), waarvan **{len(with_text)}** met een tekst "
     f"en **{len(authors) - len(with_text)}** zonder."
 )
 
@@ -108,8 +108,8 @@ if parked:
     st.subheader("Bewaarde teksten zonder pagina")
     st.markdown(
         (f"Van deze **{len(parked)}** auteurs staan" if len(parked) != 1 else "Van deze **1** auteur staan")
-        + " nu minder dan 3 boeken in de webshop, dus er is geen pagina. De tekst blijft bewaard en komt "
-        "terug zodra er weer 3 boeken te koop staan."
+        + " nu minder dan 2 boeken in de webshop, dus er is geen pagina. De tekst blijft bewaard en komt "
+        "terug zodra er weer 2 boeken te koop staan."
     )
     _flash = st.session_state.pop("parked_saved", None)
     if _flash:
