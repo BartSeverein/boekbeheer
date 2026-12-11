@@ -237,13 +237,13 @@ def collect_counts(conn, today=None, log=print):
         attempt("slow_movers", slow)
 
         def authors():
-            from webshop.authors import build_authors
+            from webshop.authors import build_authors, known_page_slugs
             cur.execute(
                 "SELECT id, author FROM books WHERE COALESCE(amount, 0) > 0 AND COALESCE(pending_create, FALSE) = FALSE "
                 "AND COALESCE(queued, FALSE) = FALSE AND price IS NOT NULL AND price > 0 AND COALESCE(title, '') <> ''"
             )
             books = [{"id": int(r["id"]), "author": r["author"]} for r in cur.fetchall()]
-            _more, pages = build_authors(books)
+            _more, pages = build_authors(books, known=known_page_slugs(cur))
             try:
                 cur.execute("SELECT slug FROM author_texts WHERE COALESCE(text, '') <> ''")
                 have = {r["slug"] for r in cur.fetchall()}
