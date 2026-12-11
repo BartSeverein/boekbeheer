@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from pathlib import Path
 
+from .authors import known_page_slugs, remember_pages
 from .build import build_site, load_author_texts, load_category_terms, load_from_postgres
 from .common import shop_config
 from .deploy import (DeployError, connect_from_env, deploy, manifest_views, read_manifest)
@@ -101,6 +102,8 @@ def publish(mode="full", execute=False, max_minutes=120, allow_overwrite=False, 
         # 2. bouwen
         books, imported, fetch_image = load_from_postgres(conn)
         author_texts = load_author_texts(conn)
+        with conn.cursor() as _cur:
+            known_authors = known_page_slugs(_cur)
         category_terms = load_category_terms(conn)
         try:   # kortingscodes uit de dashboard-instellingen mee de catalogus in
             import sync
@@ -125,10 +128,16 @@ def publish(mode="full", execute=False, max_minutes=120, allow_overwrite=False, 
         stats = build_site(books, out_dir, cfg, mode=mode, imported_order_ids=imported, known_images=images,
                            known_pages=pages, fetch_image=fetch_image, process_images=execute,
                            image_deadline=image_deadline, translator=translator, author_texts=author_texts,
-                           category_terms=category_terms, log=log)
+                           category_terms=category_terms, log=log, known_author_slugs=known_authors)
         log(f"Gebouwd: {stats.get('books')} boeken, {stats.get('pages', 0)} pagina's in {stats.get('seconds')} s.")
         if stats.get("author_pages") is not None:
-            log(f"Auteurspagina's: {stats['author_pages']} per taal (auteurs met 3 of meer boeken).")
+            log(f"Auteurspagina's: {stats['author_pages']} per taal (auteurs met 3 of meer boeken, en wie al een pagina had zolang er nog 2 zijn).")
+            if execute:
+                try:
+                    remember_pages(conn, stats.get("author_slugs") or [])
+                except Exception as exc:   # het geheugen is een extraatje: een fout mag het publiceren niet stoppen
+                    conn.rollback()
+                    log(f"Auteurspagina's onthouden overgeslagen: {exc}")
 
         # 3. uploaden
         remaining = max(60, max_minutes * 60 - (time.time() - t0))

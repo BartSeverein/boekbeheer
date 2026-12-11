@@ -130,13 +130,45 @@ def build_author_groups(books):
     return result
 
 
-def build_authors(books, min_page=3):
+def known_page_slugs(cur):
+    """
+    Slugs van auteurs die een eigen pagina hebben (gehad): de tabel webshop_author_pages, plus alle auteurs met een bewaarde tekst
+    (die hebben ooit een pagina gehad). 'cur' is een psycopg2-cursor. Een ontbrekende tabel telt als leeg.
+    """
+    known = set()
+    for query in ("SELECT slug FROM webshop_author_pages", "SELECT slug FROM author_texts WHERE COALESCE(text, '') <> ''"):
+        try:
+            cur.execute(query)
+            known.update((r["slug"] if isinstance(r, dict) else r[0]) for r in cur.fetchall())
+        except Exception:
+            cur.connection.rollback()
+    return known
+
+
+def remember_pages(conn, slugs):
+    """Onthoudt welke auteurs een pagina hebben (de tabel wordt zo nodig aangemaakt). Nooit verwijderen: dat is het geheugen."""
+    slugs = sorted(set(slugs))
+    if not slugs:
+        return
+    with conn.cursor() as cur:
+        cur.execute(
+            "CREATE TABLE IF NOT EXISTS webshop_author_pages (slug TEXT PRIMARY KEY, first_seen TIMESTAMPTZ NOT NULL DEFAULT now());"
+            "ALTER TABLE webshop_author_pages ENABLE ROW LEVEL SECURITY;"
+        )
+        cur.executemany("INSERT INTO webshop_author_pages (slug) VALUES (%s) ON CONFLICT (slug) DO NOTHING", [(x,) for x in slugs])
+    conn.commit()
+
+
+def build_authors(books, min_page=3, keep_page=2, known=None):
     """
     Geeft (more_by, pages):
       more_by[boek-id] = {"name", "others" (max. 8, nieuwste eerst), "total", "slug" (None als er geen auteurspagina is)}
-      pages = [{"slug", "name", "books"}] voor auteurs met minstens 'min_page' boeken (alle boeken, nieuwste eerst).
+      pages = [{"slug", "name", "books"}] voor auteurs met minstens 'min_page' boeken (alle boeken, nieuwste eerst),
+      plus auteurs die al een pagina hadden ('known': set van slugs) en nog minstens 'keep_page' boeken hebben: een pagina
+      verdwijnt dus pas bij 1 boek en komt terug bij 2. Zonder 'known' geldt alleen 'min_page'.
     """
     groups, names, (persons, canon) = _group(books)
+    known = known or set()
 
     def usable(key):
         """Een groep zonder volledige voornaam (alleen initialen of alleen achternaam) is te onzeker, tenzij er minstens twee initialen zijn."""
@@ -151,9 +183,11 @@ def build_authors(books, min_page=3):
 
     slugs, pages, used = {}, [], set()
     for key, items in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
-        if len(items) >= min_page and usable(key):
+        if len(items) >= min(min_page, keep_page) and usable(key):
             # Het adres blijft zoals het was (bij alleen initialen de kale sleutel, bijv. russer-ga); alleen de getoonde naam is netter.
             base = slugify(names[key].most_common(1)[0][0] if names[key] else " ".join(key))
+            if len(items) < min_page and base not in known:
+                continue   # 2 boeken en nog nooit een pagina gehad: nog geen pagina
             slug, n = base, 2
             while slug in used:
                 slug, n = f"{base}-{n}", n + 1

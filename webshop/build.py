@@ -658,7 +658,7 @@ def _merchant_feed(books, cfg, book_tr, cat_label, lang="nl", countries=None, re
     van die taal (titel, beschrijving, categorie en link in die taal)."""
     tx = _FEED_TEXT.get(lang) or _FEED_TEXT["nl"]
     cols = ["id", "title", "description", "link", "image_link", "additional_image_link", "availability", "price", "condition",
-            "gtin", "identifier_exists", "author", "product_type", "google_product_category", "shipping", "product_detail"]
+            "gtin", "identifier_exists", "author", "product_type", "google_product_category", "shipping", "shipping_weight", "product_detail"]
 
     def cell(v):
         return re.sub(r"[\t\r\n]+", " ", str(v if v is not None else "")).strip()
@@ -708,6 +708,7 @@ def _merchant_feed(books, cfg, book_tr, cat_label, lang="nl", countries=None, re
             "gtin": gtin, "identifier_exists": "yes" if gtin else "no", "author": b.get("author") or "",
             "product_type": cat_text.replace(" › ", " > "), "google_product_category": "784",
             "shipping": ",".join(_feed_shipping(b, cfg, countries)),
+            "shipping_weight": "500 g" if int(b["big"]) == 0 else "1500 g",   # vaste waarde per klasse (niet het echte gewicht): grens 1000 g in Merchant Center
             "product_detail": ",".join(details),
         }
         lines.append("\t".join(cell(row[c]) for c in cols))
@@ -942,7 +943,8 @@ def _write_server_files(out_dir, cfg, data_dir):
 
 
 def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=(), known_images=(), known_pages=None,
-               fetch_image=None, process_images=True, image_deadline=None, translator=None, author_texts=None, category_terms=None, log=print):
+               fetch_image=None, process_images=True, image_deadline=None, translator=None, author_texts=None, category_terms=None, log=print,
+               known_author_slugs=None):
     cfg = cfg or shop_config()
     if not cfg["data_key"] or len(cfg["data_key"]) < 12 or not all(c.isalnum() for c in cfg["data_key"]):
         raise RuntimeError("WEBSHOP_DATA_KEY ontbreekt of is te kort (minimaal 12 letters/cijfers, geen andere tekens).")
@@ -1044,8 +1046,8 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
             with Image.open(_file) as _im:
                 keur[_key] = (_name, _im.size[0], _im.size[1])
 
-    # 'Meer van deze auteur' + auteurspagina's (>= 3 boeken), een keer berekend voor alle talen
-    author_more, author_pages = build_authors(books)
+    # 'Meer van deze auteur' + auteurspagina's (>= 3 boeken; wie al een pagina had houdt die tot er nog maar 1 boek is), een keer berekend voor alle talen
+    author_more, author_pages = build_authors(books, known=known_author_slugs)
     author_texts = {ap["slug"]: author_texts[ap["slug"]] for ap in author_pages if (author_texts or {}).get(ap["slug"])}
 
     # ---- vertalen (DeepL, met geheugen); nieuwste boeken eerst, zodat een beperkt budget daar het meest oplevert
@@ -1301,7 +1303,7 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
     _write_server_files(out_dir, cfg, data_dir)
     write_catalog(out_dir / data_dir / "catalog.sqlite", books, imported_order_ids, cfg, built_at, category_terms)
 
-    stats.update(author_pages=len(author_pages), pages=count_pages, new_images=new_imgs, failed_images=failed_imgs, keep=sorted(used_images),
+    stats.update(author_pages=len(author_pages), author_slugs=[ap["slug"] for ap in author_pages], pages=count_pages, new_images=new_imgs, failed_images=failed_imgs, keep=sorted(used_images),
                  seconds=round(time.time() - t0, 1))
     return stats
 
