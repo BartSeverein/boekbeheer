@@ -90,6 +90,16 @@ def build_items(counts, weekday):
             "Er staat nog 1 boek klaar voor controle in de bulkwachtrij, controleer het en zet het klaar voor de verkoop."
         )
 
+    per_user = counts.get("awaiting_approval") or {}   # {invoerder: aantal} van gecontroleerde boeken die op vrijgave door de beheerder wachten
+    n = sum(per_user.values())
+    if n:
+        who = _join_nl([f"{k} van {name}" for name, k in sorted(per_user.items(), key=lambda kv: (-kv[1], str(kv[0]).lower()))])
+        items.append(
+            f"Er staan nog {n} boeken klaar voor goedkeuring ({who}), controleer ze en zet ze klaar voor de verkoop."
+            if n != 1 else
+            f"Er staat nog 1 boek klaar voor goedkeuring ({who}), controleer het en zet het klaar voor de verkoop."
+        )
+
     n = counts.get("bol_invoice_requests")
     if n is None:
         items.append("Zijn er bij Bol verzoeken om een factuur? Maak die dan en verstuur ze via Bol.")
@@ -137,9 +147,9 @@ def build_items(counts, weekday):
     n = counts.get("slow_movers")
     if n:
         spare.append(
-            f"Er staan {n} boeken in winkeldochters die al een jaar op voorraad zijn. Kijk of je de prijs moet aanpassen of het boek af moet voeren."
+            f"Er staan {n} boeken in winkeldochters die al drie jaar op voorraad zijn. Kijk of je de prijs moet aanpassen of het boek af moet voeren."
             if n != 1 else
-            "Er staat 1 boek in winkeldochters dat al een jaar op voorraad is. Kijk of je de prijs moet aanpassen of het boek af moet voeren."
+            "Er staat 1 boek in winkeldochters dat al drie jaar op voorraad is. Kijk of je de prijs moet aanpassen of het boek af moet voeren."
         )
     return items, spare
 
@@ -214,6 +224,23 @@ def collect_counts(conn, today=None, log=print):
 
     with conn.cursor() as cur:
         attempt("queued", lambda: _count(cur, "SELECT count(*) AS n FROM books WHERE COALESCE(queued, FALSE) = TRUE"))
+
+        def awaiting():
+            # Zelfde regels als "Vrijgeven (ik)" op Home: door een gebruiker (geen beheerder) ingevoerd en gecontroleerd, nog niet vrijgegeven.
+            cur.execute(
+                "SELECT COALESCE((SELECT l.user_short_name FROM book_activity_log l WHERE l.book_id = b.id AND l.action = 'created' "
+                "ORDER BY l.occurred_at LIMIT 1), 'onbekend') AS added_by FROM books b "
+                "WHERE b.queued = FALSE AND b.id < 0 AND COALESCE(b.push_enabled, TRUE) = FALSE"
+            )
+            rows = [r["added_by"] for r in cur.fetchall()]
+            cur.execute("SELECT short_name FROM app_users WHERE role = 'beheerder'")
+            admins = {r["short_name"] for r in cur.fetchall()}
+            result = {}
+            for name in rows:
+                if name not in admins:
+                    result[name] = result.get(name, 0) + 1
+            return result
+        attempt("awaiting_approval", awaiting)
         # Te verzenden: Boekwinkeltjes (wait_for_shipping), Bol (OPEN) en webshop (wait_for_shipping, zonder de tests van voor #2050).
         attempt("ship_bw", lambda: _count(
             cur, "SELECT count(*) AS n FROM orders WHERE status = 'wait_for_shipping' AND COALESCE(platform, 'BW') = 'BW'"))
@@ -231,7 +258,7 @@ def collect_counts(conn, today=None, log=print):
                 "SELECT listing_date FROM books WHERE id > 0 AND COALESCE(queued, FALSE) = FALSE AND COALESCE(amount, 0) > 0 "
                 "AND COALESCE(listing_date, '') <> ''"
             )
-            cutoff = today - dt.timedelta(days=365)
+            cutoff = today - dt.timedelta(days=3 * 365)
             parsed = (_parse_date(r["listing_date"]) for r in cur.fetchall())
             return sum(1 for d in parsed if d is not None and d <= cutoff)
         attempt("slow_movers", slow)
