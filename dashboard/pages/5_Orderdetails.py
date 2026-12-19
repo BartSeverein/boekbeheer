@@ -144,6 +144,30 @@ def _picklist_png(rows, heading):
     return buf.getvalue()
 
 
+def _picklist_xlsx(rows):
+    """De picklist als Excel-bestand (Locatie, Titel, Auteur, Shop), in Aptos."""
+    from io import BytesIO
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Picklist"
+    ws.append(["Locatie", "Titel", "Auteur", "Shop"])
+    for row in rows:
+        ws.append(list(row))
+    for r in ws.iter_rows():
+        for c in r:
+            c.font = Font(name="Aptos", size=11, bold=(c.row == 1))
+            c.alignment = Alignment(vertical="top")
+    for col, width in zip("ABCD", (12, 60, 32, 8)):
+        ws.column_dimensions[col].width = width
+    ws.freeze_panes = "A2"
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
 def _mail_picklist(png, filename, heading):
     """Mailt het plaatje naar jezelf; lukt het niet (SMTP niet ingesteld), dan komt er een melding."""
     import smtplib
@@ -294,8 +318,10 @@ with st.expander(f"📋 Picklist ({len(_pick)} {'boek' if len(_pick) == 1 else '
         st.dataframe(pd.DataFrame(_pick, columns=["Locatie", "Titel", "Auteur", "Shop"]), hide_index=True, width="stretch")
         _png = _picklist_png(_pick, _heading)
         _name = f"picklist_{_now:%Y-%m-%d_%H%M}.png"
-        _c1, _c2, _c3 = st.columns(3)
+        _c1, _c1b, _c2, _c3 = st.columns(4)
         _c1.download_button("⬇️ Download als plaatje", _png, file_name=_name, mime="image/png", width="stretch")
+        _c1b.download_button("⬇️ Download als Xlsx", _picklist_xlsx(_pick), file_name=_name.replace(".png", ".xlsx"),
+                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", width="stretch")
         if _c2.button("✉️ Mail naar mezelf", width="stretch", key="picklist_mail"):
             try:
                 st.success(f"Verstuurd naar {_mail_picklist(_png, _name, _heading)}.")
