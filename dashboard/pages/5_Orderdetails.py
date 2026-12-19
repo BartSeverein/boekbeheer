@@ -322,7 +322,7 @@ with st.expander(f"📋 Picklist ({len(_pick)} {'boek' if len(_pick) == 1 else '
         _c1.download_button("⬇️ Download als plaatje", _png, file_name=_name, mime="image/png", width="stretch")
         _c1b.download_button("⬇️ Download als Xlsx", _picklist_xlsx(_pick), file_name=_name.replace(".png", ".xlsx"),
                              mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", width="stretch")
-        if _c2.button("✉️ Mail naar mezelf", width="stretch", key="picklist_mail"):
+        if _c2.button("✉️ Mail naar beheerder", width="stretch", key="picklist_mail"):
             try:
                 st.success(f"Verstuurd naar {_mail_picklist(_png, _name, _heading)}.")
             except Exception as exc:
