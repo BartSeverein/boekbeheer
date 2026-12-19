@@ -308,7 +308,7 @@ else:
 # ---------- Picklist onderaan de pagina, onder de orderdetails ----------
 st.divider()
 _pick = _picklist_rows(orders, books)
-with st.expander(f"📋 Picklist ({len(_pick)} {'boek' if len(_pick) == 1 else 'boeken'} te verzenden)", expanded=bool(_pick)):
+with st.expander(f"📋 Picklist ({len(_pick)} {'boek' if len(_pick) == 1 else 'boeken'} te verzenden)", expanded=False):
     if not _pick:
         st.info("Er is niets te verzenden: alle bestelde boeken zijn verstuurd.")
     else:
