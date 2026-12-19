@@ -57,7 +57,7 @@ for (_lo_, _hi_), _new_ in st.session_state.get("status_override", {}).items():
     orders.loc[(orders["platform"] == "Webshop") & orders["id"].between(_lo_, _hi_), "status"] = _new_
 
 
-# ---------- Pickliste: alles wat besteld is en nog niet verstuurd, op locatie ----------
+# ---------- Picklist: alles wat besteld is en nog niet verstuurd, op locatie ----------
 _SHOP_CODES = {"BW": "BW", "Webshop": "WS", "Bol": "Bol"}
 
 
@@ -90,7 +90,7 @@ def _picklist_rows(orders, books):
 
 
 def _picklist_png(rows, heading):
-    """De pickliste als plaatje (PNG, wit, groot lettertype), geschikt om door te sturen."""
+    """De picklist als plaatje (PNG, wit, groot lettertype), geschikt om door te sturen."""
     from io import BytesIO
     from PIL import Image, ImageDraw, ImageFont
 
@@ -121,7 +121,7 @@ def _picklist_png(rows, heading):
             text = text[:-1]
         return text.rstrip() + "…"
 
-    d.text((pad * scale, 14 * scale), "Pickliste", font=f_title, fill="black")
+    d.text((pad * scale, 14 * scale), "Picklist", font=f_title, fill="black")
     d.text((pad * scale, 58 * scale), heading, font=font(20 * scale), fill="#555555")
     y = head_h
     xs = [pad]
@@ -153,8 +153,8 @@ def _mail_picklist(png, filename, heading):
     if not user or not password or not to:
         raise RuntimeError("SMTP_USERNAME/SMTP_PASSWORD ontbreken in de instellingen (Secrets) van deze app.")
     msg = EmailMessage()
-    msg["Subject"], msg["From"], msg["To"] = f"Pickliste {heading}", user, to
-    msg.set_content(f"De pickliste van {heading} staat als plaatje in de bijlage.")
+    msg["Subject"], msg["From"], msg["To"] = f"Picklist {heading}", user, to
+    msg.set_content(f"De picklist van {heading} staat als plaatje in de bijlage.")
     msg.add_attachment(png, maintype="image", subtype="png", filename=filename)
     with smtplib.SMTP(_get_secret("SMTP_HOST") or "smtp.office365.com", int(_get_secret("SMTP_PORT") or 587), timeout=30) as server:
         server.starttls()
@@ -162,46 +162,6 @@ def _mail_picklist(png, filename, heading):
         server.send_message(msg)
     return to
 
-
-_pick = _picklist_rows(orders, books)
-with st.expander(f"📋 Pickliste ({len(_pick)} {'boek' if len(_pick) == 1 else 'boeken'} te verzenden)", expanded=bool(_pick)):
-    if not _pick:
-        st.info("Er is niets te verzenden: alle bestelde boeken zijn verstuurd.")
-    else:
-        import datetime as _dt
-        _now = _dt.datetime.now(ZoneInfo("Europe/Amsterdam"))
-        _heading = f"{_now:%d-%m-%Y %H:%M} · {len(_pick)} {'boek' if len(_pick) == 1 else 'boeken'}"
-        st.dataframe(pd.DataFrame(_pick, columns=["Locatie", "Titel", "Auteur", "Shop"]), hide_index=True, width="stretch")
-        _png = _picklist_png(_pick, _heading)
-        _name = f"pickliste_{_now:%Y-%m-%d_%H%M}.png"
-        _c1, _c2, _c3 = st.columns(3)
-        _c1.download_button("⬇️ Download als plaatje", _png, file_name=_name, mime="image/png", width="stretch")
-        if _c2.button("✉️ Mail naar mezelf", width="stretch", key="picklist_mail"):
-            try:
-                st.success(f"Verstuurd naar {_mail_picklist(_png, _name, _heading)}.")
-            except Exception as exc:
-                st.error(f"Mailen lukte niet: {exc}")
-        with _c3:
-            import base64
-            import streamlit.components.v1 as components
-            _b64 = base64.b64encode(_png).decode()
-            components.html(
-                f"""<button id="b" style="width:100%;padding:0.45rem;font:inherit;border:1px solid #ccc;border-radius:0.5rem;background:#fff;cursor:pointer">📤 Delen (WhatsApp, Signal…)</button>
-<div id="m" style="font:13px sans-serif;color:#555;margin-top:4px"></div>
-<script>
-const b64="{_b64}", name="{_name}";
-document.getElementById('b').onclick=async()=>{{
-  try {{
-    const bin=atob(b64), arr=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
-    const file=new File([arr],name,{{type:'image/png'}});
-    if(navigator.canShare && navigator.canShare({{files:[file]}})) {{ await navigator.share({{files:[file],title:'Pickliste'}}); }}
-    else {{ document.getElementById('m').textContent='Delen kan hier niet: download het plaatje en deel het vanuit je galerij.'; }}
-  }} catch(e) {{ document.getElementById('m').textContent='Delen lukte niet: download het plaatje en deel het vanuit je galerij.'; }}
-}};
-</script>""",
-                height=80,
-            )
-        st.image(_png, caption="Zo ziet het plaatje eruit", width="stretch")
 
 preselect_id = st.session_state.pop("preselect_order_id", None)
 
@@ -319,3 +279,46 @@ else:
         st.write(_s(o["buyer_country"]) or "—")
 
         st.caption(f"Laatst gesynchroniseerd met Boekwinkeltjes: {format_datetime_nl(o['last_synced_at'])}")
+
+
+# ---------- Picklist onderaan de pagina, onder de orderdetails ----------
+st.divider()
+_pick = _picklist_rows(orders, books)
+with st.expander(f"📋 Picklist ({len(_pick)} {'boek' if len(_pick) == 1 else 'boeken'} te verzenden)", expanded=bool(_pick)):
+    if not _pick:
+        st.info("Er is niets te verzenden: alle bestelde boeken zijn verstuurd.")
+    else:
+        import datetime as _dt
+        _now = _dt.datetime.now(ZoneInfo("Europe/Amsterdam"))
+        _heading = f"{_now:%d-%m-%Y %H:%M} · {len(_pick)} {'boek' if len(_pick) == 1 else 'boeken'}"
+        st.dataframe(pd.DataFrame(_pick, columns=["Locatie", "Titel", "Auteur", "Shop"]), hide_index=True, width="stretch")
+        _png = _picklist_png(_pick, _heading)
+        _name = f"picklist_{_now:%Y-%m-%d_%H%M}.png"
+        _c1, _c2, _c3 = st.columns(3)
+        _c1.download_button("⬇️ Download als plaatje", _png, file_name=_name, mime="image/png", width="stretch")
+        if _c2.button("✉️ Mail naar mezelf", width="stretch", key="picklist_mail"):
+            try:
+                st.success(f"Verstuurd naar {_mail_picklist(_png, _name, _heading)}.")
+            except Exception as exc:
+                st.error(f"Mailen lukte niet: {exc}")
+        with _c3:
+            import base64
+            import streamlit.components.v1 as components
+            _b64 = base64.b64encode(_png).decode()
+            components.html(
+                f"""<button id="b" style="width:100%;padding:0.45rem;font:inherit;border:1px solid #ccc;border-radius:0.5rem;background:#fff;cursor:pointer">📤 Delen (WhatsApp, Signal…)</button>
+<div id="m" style="font:13px sans-serif;color:#555;margin-top:4px"></div>
+<script>
+const b64="{_b64}", name="{_name}";
+document.getElementById('b').onclick=async()=>{{
+  try {{
+    const bin=atob(b64), arr=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
+    const file=new File([arr],name,{{type:'image/png'}});
+    if(navigator.canShare && navigator.canShare({{files:[file]}})) {{ await navigator.share({{files:[file],title:'Picklist'}}); }}
+    else {{ document.getElementById('m').textContent='Delen kan hier niet: download het plaatje en deel het vanuit je galerij.'; }}
+  }} catch(e) {{ document.getElementById('m').textContent='Delen lukte niet: download het plaatje en deel het vanuit je galerij.'; }}
+}};
+</script>""",
+                height=80,
+            )
+        st.image(_png, caption="Zo ziet het plaatje eruit", width="stretch")
