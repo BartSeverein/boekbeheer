@@ -2,12 +2,14 @@
 pages/5_Orderdetails.py — Aparte pagina om één order in detail te bekijken, met zoekfunctie.
 """
 
+from zoneinfo import ZoneInfo
+
 import pandas as pd
 import psycopg2
 import streamlit as st
 from pathlib import Path
 
-from common import get_db_url, load_books, load_orders, get_all_image_urls, format_price, format_order_status, format_payment_status, format_datetime_nl, format_order_datetime, format_isbn, render_logo, require_login, na
+from common import get_db_url, load_books, load_orders, get_all_image_urls, format_price, format_order_status, format_payment_status, format_datetime_nl, format_order_datetime, format_isbn, render_logo, require_login, na, _get_secret
 
 
 def _s(value):
@@ -53,6 +55,153 @@ def _set_webshop_status(lo, hi, new):
 books, orders = load_books(), load_orders(full=True)
 for (_lo_, _hi_), _new_ in st.session_state.get("status_override", {}).items():
     orders.loc[(orders["platform"] == "Webshop") & orders["id"].between(_lo_, _hi_), "status"] = _new_
+
+
+# ---------- Pickliste: alles wat besteld is en nog niet verstuurd, op locatie ----------
+_SHOP_CODES = {"BW": "BW", "Webshop": "WS", "Bol": "Bol"}
+
+
+def _picklist_rows(orders, books):
+    """Lijst van (locatie, titel, auteur, shop) voor orders die op verzending wachten, op locatie gesorteerd."""
+    if orders.empty:
+        return []
+    platform = orders["platform"].fillna("BW").replace({"": "BW"})
+    status = orders["status"].fillna("")
+    # Zoals in de dagelijkse mail: Boekwinkeltjes en webshop 'wachten op verzending', Bol 'OPEN'.
+    todo = orders[(platform.isin(["BW", "Webshop"]) & (status == "wait_for_shipping")) | ((platform == "Bol") & (status == "OPEN"))]
+    by_id, by_ean = {}, {}
+    if not books.empty and "location" in books.columns:
+        for _, b in books.iterrows():
+            by_id[b["id"]] = b
+            ean = str(b.get("ean") or "").strip()
+            if ean and ean != "0":
+                by_ean.setdefault(ean, b)
+    rows = []
+    for _, o in todo.iterrows():
+        b = by_id.get(o["book_id"]) if pd.notna(o["book_id"]) else None
+        if b is None and pd.notna(o["book_ean"]):
+            b = by_ean.get(str(o["book_ean"]).strip())
+        location = str(_s(b["location"]) if b is not None else "").strip()
+        title = str(_s(o["book_title"]) or (_s(b["title"]) if b is not None else "")).strip()
+        author = str(_s(o["book_author"]) or (_s(b["author"]) if b is not None else "")).strip()
+        rows.append((location, title, author, _SHOP_CODES.get(platform[o.name], str(platform[o.name]))))
+    rows.sort(key=lambda r: (r[0] == "", r[0].lower(), r[1].lower()))
+    return rows
+
+
+def _picklist_png(rows, heading):
+    """De pickliste als plaatje (PNG, wit, groot lettertype), geschikt om door te sturen."""
+    from io import BytesIO
+    from PIL import Image, ImageDraw, ImageFont
+
+    def font(size, bold=False):
+        names = (["DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf"] if bold else ["DejaVuSans.ttf", "LiberationSans-Regular.ttf"])
+        for name in names:
+            try:
+                return ImageFont.truetype(name, size)
+            except OSError:
+                continue
+        return ImageFont.load_default(size)
+
+    scale = 2
+    widths = [150, 470, 280, 80]   # Locatie, Titel, Auteur, Shop (in beeldpunten voor schaal 1)
+    pad, row_h, head_h = 14, 46, 92
+    total_w = sum(widths) + 2 * pad
+    height = head_h + row_h * (len(rows) + 1) + pad
+    img = Image.new("RGB", (total_w * scale, height * scale), "white")
+    d = ImageDraw.Draw(img)
+    f_title, f_head = font(34 * scale, True), font(21 * scale, True)
+    f_loc, f_txt = font(25 * scale, True), font(23 * scale)
+
+    def fit(text, fnt, max_w):
+        text = str(text)
+        if d.textlength(text, font=fnt) <= max_w:
+            return text
+        while text and d.textlength(text + "…", font=fnt) > max_w:
+            text = text[:-1]
+        return text.rstrip() + "…"
+
+    d.text((pad * scale, 14 * scale), "Pickliste", font=f_title, fill="black")
+    d.text((pad * scale, 58 * scale), heading, font=font(20 * scale), fill="#555555")
+    y = head_h
+    xs = [pad]
+    for w in widths[:-1]:
+        xs.append(xs[-1] + w)
+    d.rectangle([0, y * scale, total_w * scale, (y + row_h) * scale], fill="#E8EEF5")
+    for x, label in zip(xs, ["Locatie", "Titel", "Auteur", "Shop"]):
+        d.text(((x + 6) * scale, (y + 11) * scale), label, font=f_head, fill="black")
+    for i, (loc, title, author, shop) in enumerate(rows, start=1):
+        top = y + i * row_h
+        if i % 2 == 0:
+            d.rectangle([0, top * scale, total_w * scale, (top + row_h) * scale], fill="#F5F7FA")
+        d.text(((xs[0] + 6) * scale, (top + 10) * scale), fit(loc or "–", f_loc, (widths[0] - 12) * scale), font=f_loc, fill="black")
+        d.text(((xs[1] + 6) * scale, (top + 11) * scale), fit(title, f_txt, (widths[1] - 12) * scale), font=f_txt, fill="black")
+        d.text(((xs[2] + 6) * scale, (top + 11) * scale), fit(author, f_txt, (widths[2] - 12) * scale), font=f_txt, fill="#333333")
+        d.text(((xs[3] + 6) * scale, (top + 10) * scale), shop, font=f_loc, fill="black")
+    d.line([0, (y + row_h) * scale, total_w * scale, (y + row_h) * scale], fill="#B0B8C4", width=scale)
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _mail_picklist(png, filename, heading):
+    """Mailt het plaatje naar jezelf; lukt het niet (SMTP niet ingesteld), dan komt er een melding."""
+    import smtplib
+    from email.message import EmailMessage
+    user, password = _get_secret("SMTP_USERNAME"), _get_secret("SMTP_PASSWORD")
+    to = _get_secret("SMTP_TO") or user
+    if not user or not password or not to:
+        raise RuntimeError("SMTP_USERNAME/SMTP_PASSWORD ontbreken in de instellingen (Secrets) van deze app.")
+    msg = EmailMessage()
+    msg["Subject"], msg["From"], msg["To"] = f"Pickliste {heading}", user, to
+    msg.set_content(f"De pickliste van {heading} staat als plaatje in de bijlage.")
+    msg.add_attachment(png, maintype="image", subtype="png", filename=filename)
+    with smtplib.SMTP(_get_secret("SMTP_HOST") or "smtp.office365.com", int(_get_secret("SMTP_PORT") or 587), timeout=30) as server:
+        server.starttls()
+        server.login(user, password)
+        server.send_message(msg)
+    return to
+
+
+_pick = _picklist_rows(orders, books)
+with st.expander(f"📋 Pickliste ({len(_pick)} {'boek' if len(_pick) == 1 else 'boeken'} te verzenden)", expanded=bool(_pick)):
+    if not _pick:
+        st.info("Er is niets te verzenden: alle bestelde boeken zijn verstuurd.")
+    else:
+        import datetime as _dt
+        _now = _dt.datetime.now(ZoneInfo("Europe/Amsterdam"))
+        _heading = f"{_now:%d-%m-%Y %H:%M} · {len(_pick)} {'boek' if len(_pick) == 1 else 'boeken'}"
+        st.dataframe(pd.DataFrame(_pick, columns=["Locatie", "Titel", "Auteur", "Shop"]), hide_index=True, width="stretch")
+        _png = _picklist_png(_pick, _heading)
+        _name = f"pickliste_{_now:%Y-%m-%d_%H%M}.png"
+        _c1, _c2, _c3 = st.columns(3)
+        _c1.download_button("⬇️ Download als plaatje", _png, file_name=_name, mime="image/png", width="stretch")
+        if _c2.button("✉️ Mail naar mezelf", width="stretch", key="picklist_mail"):
+            try:
+                st.success(f"Verstuurd naar {_mail_picklist(_png, _name, _heading)}.")
+            except Exception as exc:
+                st.error(f"Mailen lukte niet: {exc}")
+        with _c3:
+            import base64
+            import streamlit.components.v1 as components
+            _b64 = base64.b64encode(_png).decode()
+            components.html(
+                f"""<button id="b" style="width:100%;padding:0.45rem;font:inherit;border:1px solid #ccc;border-radius:0.5rem;background:#fff;cursor:pointer">📤 Delen (WhatsApp, Signal…)</button>
+<div id="m" style="font:13px sans-serif;color:#555;margin-top:4px"></div>
+<script>
+const b64="{_b64}", name="{_name}";
+document.getElementById('b').onclick=async()=>{{
+  try {{
+    const bin=atob(b64), arr=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
+    const file=new File([arr],name,{{type:'image/png'}});
+    if(navigator.canShare && navigator.canShare({{files:[file]}})) {{ await navigator.share({{files:[file],title:'Pickliste'}}); }}
+    else {{ document.getElementById('m').textContent='Delen kan hier niet: download het plaatje en deel het vanuit je galerij.'; }}
+  }} catch(e) {{ document.getElementById('m').textContent='Delen lukte niet: download het plaatje en deel het vanuit je galerij.'; }}
+}};
+</script>""",
+                height=80,
+            )
+        st.image(_png, caption="Zo ziet het plaatje eruit", width="stretch")
 
 preselect_id = st.session_state.pop("preselect_order_id", None)
 
