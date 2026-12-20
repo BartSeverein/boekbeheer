@@ -61,14 +61,16 @@ for (_lo_, _hi_), _new_ in st.session_state.get("status_override", {}).items():
 _SHOP_CODES = {"BW": "BW", "Webshop": "WS", "Bol": "Bol"}
 
 
-def _picklist_rows(orders, books):
-    """Lijst van (locatie, titel, auteur, shop) voor orders die op verzending wachten, op locatie gesorteerd."""
+def _picklist_rows(orders, books, since=None):
+    """Lijst van (locatie, titel, auteur, shop) voor orders die op verzending wachten, op locatie gesorteerd. Met 'since' alleen orders erna."""
     if orders.empty:
         return []
     platform = orders["platform"].fillna("BW").replace({"": "BW"})
     status = orders["status"].fillna("")
     # Zoals in de dagelijkse mail: Boekwinkeltjes en webshop 'wachten op verzending', Bol 'OPEN'.
     todo = orders[(platform.isin(["BW", "Webshop"]) & (status == "wait_for_shipping")) | ((platform == "Bol") & (status == "OPEN"))]
+    if since is not None:
+        todo = todo[todo["order_date"] > since]
     by_id, by_ean = {}, {}
     if not books.empty and "location" in books.columns:
         for _, b in books.iterrows():
@@ -307,14 +309,23 @@ else:
 
 # ---------- Picklist onderaan de pagina, onder de orderdetails ----------
 st.divider()
-_pick = _picklist_rows(orders, books)
+import datetime as _dt
+_since = None
+if st.session_state.get("pick_filter_on"):
+    _since = _dt.datetime.combine(st.session_state.get("pick_since_date") or _dt.date.today(),
+                                  st.session_state.get("pick_since_time") or _dt.time(0, 0))
+_pick = _picklist_rows(orders, books, _since)
 with st.expander(f"📋 Picklist ({len(_pick)} {'boek' if len(_pick) == 1 else 'boeken'} te verzenden)", expanded=False):
+    _f1, _f2, _f3 = st.columns([2, 1, 1])
+    _f1.checkbox("Alleen orders na een bepaalde datum en tijd", key="pick_filter_on")
+    if st.session_state.get("pick_filter_on"):
+        _f2.date_input("Datum", value=_dt.date.today(), key="pick_since_date", format="DD-MM-YYYY")
+        _f3.time_input("Tijd", value=_dt.time(0, 0), key="pick_since_time", step=300)
     if not _pick:
-        st.info("Er is niets te verzenden: alle bestelde boeken zijn verstuurd.")
+        st.info("Geen boeken te verzenden met dit filter." if _since else "Er is niets te verzenden: alle bestelde boeken zijn verstuurd.")
     else:
-        import datetime as _dt
         _now = _dt.datetime.now(ZoneInfo("Europe/Amsterdam"))
-        _heading = f"{_now:%d-%m-%Y %H:%M} · {len(_pick)} {'boek' if len(_pick) == 1 else 'boeken'}"
+        _heading = f"{_now:%d-%m-%Y %H:%M} · {len(_pick)} {'boek' if len(_pick) == 1 else 'boeken'}" + (f" · orders na {_since:%d-%m-%Y %H:%M}" if _since else "")
         st.dataframe(pd.DataFrame(_pick, columns=["Locatie", "Titel", "Auteur", "Shop"]), hide_index=True, width="stretch")
         _png = _picklist_png(_pick, _heading)
         _name = f"picklist_{_now:%Y-%m-%d_%H%M}.png"
