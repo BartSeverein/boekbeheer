@@ -30,9 +30,9 @@ st.caption(
     "Dit overzicht koppelt elke Boekwinkeltjes-categorie aan een lijst ISBNdb-subjects "
     "die daarbij passen. Op 'Nieuw boek' gebruikt de app deze koppeling om, op basis van "
     "de subjects die ISBNdb bij een ingevuld ISBN teruggeeft, automatisch een passende "
-    "Categorie 1 (en bij Hobby/Topografie/Studieboeken ook Categorie 2) voor te stellen. "
+    "Categorie 1 en Categorie 2 voor te stellen (een subcategorie kan ook zelf de hoofdcategorie bepalen). "
     "Alleen de kolom 'ISBNdb subjects' is hier aan te passen — de Boekwinkeltjes-kant "
-    "ligt vast (dat zijn precies de dropdown-waarden die de app al gebruikt)."
+    "ligt vast (de indeling van Boekwinkeltjes: 21 hoofdcategorieën met subcategorieën, zie categories.py)."
 )
 
 
@@ -100,7 +100,7 @@ edited_df = st.data_editor(
     },
 )
 
-if st.button("Opslaan"):
+if st.button("Opslaan", type="primary"):
     for row, (_, edited_row) in zip(rows, edited_df.iterrows()):
         subjects_list = [s.strip() for s in str(edited_row["ISBNdb subjects"]).split(",") if s.strip()]
         save_category_subject_mapping(row["category1"], row["category2"], "|".join(subjects_list))
