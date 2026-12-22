@@ -26,7 +26,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import i18n
+from . import categorie_oud, i18n
 from .authors import build_authors
 from .common import NORM_MAP, address_for, eur, norm, phone_for, shop_config, slugify
 from .pages import Site, esc
@@ -365,10 +365,15 @@ def _prepare_books(raw_books, cfg, c1_labels, c2_labels):
         title = " ".join((r.get("title") or "").split())
         if not title or price <= 0 or (r["amount"] <= 0 and not r.get("sold")):
             continue
-        c1 = r.get("category1") or "overig diverse"
+        c1 = r.get("category1") or "21"   # Overig en non-boek
         c1_label = c1_labels.get(c1, c1)
         c2 = r.get("category2") or None
         c2_label = c2_labels.get(c1, {}).get(c2, c2) if c2 else None
+        if c1 not in c1_labels:
+            # Nog een oude (tekst)waarde: tijdelijk onder de bijpassende nieuwe categorie, tot de sync het boek heeft omgezet.
+            _nieuw = categorie_oud.nieuw_label_paar(c1, c2)
+            if _nieuw:
+                c1_label, c2_label = _nieuw
         # Samengevoegde categorieën (alleen voor de webshop): een groep wordt de hoofdcategorie, de oude subcategorieën blijven sub.
         _hit = CAT_MERGE_C2.get(((c1 or "").lower(), (c2 or "").lower())) if c2 else None
         if _hit is None:
@@ -923,8 +928,8 @@ def _write_server_files(out_dir, cfg, data_dir):
     """Wat op de server draait en snel kan wijzigen: .htaccess, de PHP-scripts en hun instellingen. Gaat ook mee in een catalogusrun."""
     _redir = ""
     if CAT_REDIRECTS:
-        _lines = ["", "# Oude categoriepaden (samengevoegde categorieën) -> nieuwe pagina"]
-        for _old, _new in sorted(CAT_REDIRECTS.items()):
+        _lines = ["", "# Oude categoriepaden (vóór de nieuwe indeling) -> nieuwe pagina"]
+        for _old, _new in sorted(CAT_REDIRECTS.items(), key=lambda kv: (-len(kv[0]), kv[0])):   # langste eerst: een hoofdpad vangt anders de subpaden
             for _l in ["nl"] + [x for x in cfg["langs"] if x != "nl"]:
                 _o, _n = i18n.localize(_old, _l), i18n.localize(_new, _l)
                 if _o != _n:
@@ -1090,21 +1095,21 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
         if b["c2_slug"]:
             s = c["subs"].setdefault(b["c2_slug"], {"label": b["c2_label"], "slug": b["c2_slug"], "books": []})
             s["books"].append(b)
-    # Boeken met een C in de locatie staan óók onder Topografie > China, naast hun eigen categorie (Geschiedenis, Romans, ...).
-    _t1 = "topografie"
-    _t_label = c1_labels.get(_t1, "Topografie")
-    _china_label = (c2_labels.get(_t1) or {}).get("china", "China")
+    # Boeken met een C in de locatie staan óók onder Reizen en topografie > Landen en volken én onder China (een categorie die
+    # alleen de webshop kent), naast hun eigen categorie (Geschiedenis, Romans, ...).
+    _t_label = next((l for l in c1_labels.values() if l.strip().lower() == "reizen en topografie"), "Reizen en topografie")
     _t_node = tree.setdefault(slugify(_t_label), {"label": _t_label, "slug": slugify(_t_label), "books": [], "subs": {}})
-    _china = _t_node["subs"].setdefault(slugify(_china_label), {"label": _china_label, "slug": slugify(_china_label), "books": []})
-    _china_ids = {b["id"] for b in _china["books"]}
-    _extra = [b for b in books if b.get("china_loc") and b["id"] not in _china_ids]
-    _china["books"].extend(_extra)
-    _china["books"].sort(key=lambda b: b["seq"])
-    log(f"China-locatie (C): {len(_extra)} boeken staan ook onder Topografie > {_china_label}.")
-    if not _china["books"]:
-        del _t_node["subs"][slugify(_china_label)]
-        if not _t_node["subs"] and not _t_node["books"]:
-            del tree[slugify(_t_label)]
+    for _sub_label in ("Landen en volken", "China"):
+        _sub = _t_node["subs"].setdefault(slugify(_sub_label), {"label": _sub_label, "slug": slugify(_sub_label), "books": []})
+        _ids = {b["id"] for b in _sub["books"]}
+        _extra = [b for b in books if b.get("china_loc") and b["id"] not in _ids]
+        _sub["books"].extend(_extra)
+        _sub["books"].sort(key=lambda b: b["seq"])
+        log(f"China-locatie (C): {len(_extra)} boeken staan ook onder {_t_label} > {_sub_label}.")
+        if not _sub["books"]:
+            del _t_node["subs"][slugify(_sub_label)]
+    if not _t_node["subs"] and not _t_node["books"]:
+        del tree[slugify(_t_label)]
     top = sorted(tree.values(), key=lambda c: c["label"].lower())
     # opzoektabel voor 'Kijk ook in': 'hoofd' of 'hoofd > sub' (kleine letters) -> (hoofdlabel, sublabel of None, pad)
     cat_ref = {}
@@ -1114,6 +1119,18 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
         for sc in c["subs"].values():
             cat_ref[f"{ck} > {(sc['label'] or '').strip().lower()}"] = (c["label"], sc["label"], f"/categorie/{c['slug']}/{sc['slug']}/")
 
+    # Oude categoriepagina's (vóór de nieuwe indeling van december 2026) blijven bestaan als 301-doorverwijzing naar de nieuwe pagina.
+    _bestaand = {f"/categorie/{c['slug']}/" for c in top} | {f"/categorie/{c['slug']}/{x['slug']}/" for c in top for x in c["subs"].values()}
+    _main_by_label = {c["label"]: c for c in top}
+    for _old, _pair in categorie_oud.oude_paden(slugify).items():
+        if _old in _bestaand or not _pair:
+            continue
+        _c = _main_by_label.get(_pair[0])
+        _target = f"/categorie/{slugify(_pair[0])}/" if _c else "/"
+        if _c and _pair[1] and slugify(_pair[1]) in _c["subs"]:
+            _target = f"/categorie/{_c['slug']}/{slugify(_pair[1])}/"
+        CAT_REDIRECTS[_old] = _target
+
     urls = []
     count_pages = 0
     sites_by_lang = {}   # per taal de pagina-opbouwer: de 404-pagina toont de categorieën in alle talen
@@ -1121,18 +1138,10 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
         # Knoppen onder de zoekbalk: heeft een hoofdcategorie subcategorieën, dan tonen we die (bijv. Fotografie) en niet
         # de hoofdcategorie zelf (Hobby). Boeken zonder subcategorie houden een knop met de hoofdcategorie.
         buttons = []
+        # Sinds de nieuwe indeling heeft elke hoofdcategorie subcategorieën: de knoppen zijn de 21 hoofdcategorieën.
         for c in top:
-            if not c["subs"] or c["label"] in CAT_MERGED_LABELS:
-                buttons.append({"label": cat_label(c["label"], lang), "slug": c["slug"], "count": len(c["books"]),
-                                "has_subs": bool(c["subs"]), "other": c["label"].strip().lower() == "overig"})
-                continue
-            for s in c["subs"].values():
-                buttons.append({"label": cat_label(s["label"], lang), "slug": s["slug"], "count": len(s["books"]),
-                                "href": f"/categorie/{c['slug']}/{s['slug']}/"})
-            rest = sum(1 for b in c["books"] if not b["c2_slug"])
-            if rest:
-                buttons.append({"label": cat_label(c['label'], lang), "slug": c["slug"], "count": rest, "has_subs": True,
-                                "other": c["label"].strip().lower() == "overig"})
+            buttons.append({"label": cat_label(c["label"], lang), "slug": c["slug"], "count": len(c["books"]),
+                            "has_subs": bool(c["subs"]), "other": c["label"].strip().lower().startswith("overig")})
         # Alleen de 25 grootste (naar aantal boeken), grootste eerst.
         buttons.sort(key=lambda x: (-x["count"], x["label"].lower()))
         # "Overig" krijgt geen eigen knop: het zit in de knop "Overige categorieën" (en op die pagina, bovenaan).
@@ -1193,10 +1202,7 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
                 emit(base if page == 1 else f"{base}pagina/{page}/", html)
             urls.append(site.L(base))
 
-        topo_order = {slugify(c1_labels.get("topografie", "topografie")): {}}
-        for _i, _l in enumerate((c2_labels.get("topografie") or {}).values()):
-            if _l and slugify(_l) not in topo_order[slugify(c1_labels.get("topografie", "topografie"))]:
-                topo_order[slugify(c1_labels.get("topografie", "topografie"))][slugify(_l)] = _i
+        topo_order = {}   # alle subcategorieën staan op alfabet
         for c in top:
             base = f"/categorie/{c['slug']}/"
             if c["subs"]:
