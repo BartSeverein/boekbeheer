@@ -14,7 +14,7 @@ TEST_BOOK = {
     "bookNumber": 999999999,
     "location": "test-doos 1",
     "amount": 1,
-    "category1": "literatuur",
+    "category1": "1",  # Literatuur en romans (nieuwe indeling),
     "language": "NL",
     "author": "Test, Auteur",
     "title": "Testboek voor sync",
