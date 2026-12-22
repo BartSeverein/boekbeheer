@@ -71,11 +71,14 @@ def category_label(label):
     Categorielabel (Nederlands, zoals op Boekwinkeltjes) voor weergave: voor Engelse gebruikers de vertaling,
     anders ongewijzigd. Wat wordt opgeslagen blijft altijd het Nederlandse label.
     """
-    if not isinstance(label, str) or not label or not is_english():
+    if not isinstance(label, str) or not label:
         return label
     try:
-        from categories import ENGLISH_TRANSLATIONS
+        from categories import ENGLISH_TRANSLATIONS, label_for_stored_value
     except ImportError:
+        return label
+    label = label_for_stored_value(label)   # opgeslagen waarde (cijfer) -> Nederlands label; oude tekstwaarden blijven zoals ze zijn
+    if not is_english():
         return label
     if label in EN:
         return EN[label]

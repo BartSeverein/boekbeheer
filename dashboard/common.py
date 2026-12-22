@@ -39,7 +39,7 @@ import requests
 import streamlit as st
 from dotenv import load_dotenv
 
-from categories import CATEGORY1_OPTIONS, CATEGORY2_OPTIONS
+from categories import CATEGORY1_OPTIONS, CATEGORY2_OPTIONS, SUB_PARENT
 from i18n import t
 import cover_check
 
@@ -3214,7 +3214,8 @@ def get_category_subject_mappings():
                 "SELECT id, boekwinkeltjes_category1, boekwinkeltjes_category2, subjects "
                 "FROM category_subject_mapping ORDER BY boekwinkeltjes_category1, boekwinkeltjes_category2"
             )
-            return cur.fetchall()
+            _geldig = {v for v, _ in CATEGORY1_OPTIONS}   # rijen van de oude indeling (tekstwaarden) tellen niet meer mee
+            return [r for r in cur.fetchall() if r["boekwinkeltjes_category1"] in _geldig]
     finally:
         conn.close()
 
@@ -3242,10 +3243,9 @@ def match_subjects_to_category(book_subjects):
     """
     Vergelijkt de subjects van een opgezocht boek (bijv. via ISBNdb) met de
     categorie<->subject-koppeltabel. Zoekt EERST een Categorie 1-brede match;
-    Categorie 2 (Hobby/Topografie/Studieboeken) wordt alleen als verfijning
-    daarbinnen gebruikt — nooit als een op zichzelf staande match die een betere,
-    bredere Categorie 1-treffer kan overstemmen. Geeft (None, None) terug als
-    niets overeenkomt.
+    Categorie 2 is een verfijning daarbinnen en overstemt nooit een bredere
+    Categorie 1-treffer; is er alleen een subcategorie-match, dan bepaalt die ook
+    de hoofdcategorie. Geeft (None, None) terug als niets overeenkomt.
     """
     if not book_subjects:
         return None, None
@@ -3265,6 +3265,13 @@ def match_subjects_to_category(book_subjects):
             break
 
     if not matched_cat1:
+        # Geen brede match: in de nieuwe indeling is elke subcategorie specifiek genoeg om zelf de hoofdcategorie te bepalen
+        for row in mappings:
+            if not row["boekwinkeltjes_category2"] or row["boekwinkeltjes_category2"] not in SUB_PARENT:
+                continue
+            mapped_subjects = {s.strip().lower() for s in (row["subjects"] or "").split("|") if s.strip()}
+            if mapped_subjects & book_subjects_lower:
+                return SUB_PARENT[row["boekwinkeltjes_category2"]], row["boekwinkeltjes_category2"]
         return None, None
 
     # Verfijnen met een categorie2-match, maar alleen bínnen deze categorie1
@@ -4088,6 +4095,7 @@ def get_weekly_stock_snapshots(max_weeks=60):
 
 
 _SKIP_CATEGORY_WORDS = ("overig", "divers", "onbekend")
+_SKIP_CATEGORY1_VALUES = ("21",)   # Overig en non-boek (nieuwe indeling, waarde = cijfer)
 
 
 @st.cache_data(ttl=3600, max_entries=30)
@@ -4111,7 +4119,7 @@ def get_top_category_pairs(limit=8):
     cat1_by_lower = {value.lower(): value for value, _ in CATEGORY1_OPTIONS}
     result = []
     for c1, c2, _count in rows:
-        if c1 not in cat1_by_lower or any(w in c1 or w in c2 for w in _SKIP_CATEGORY_WORDS):
+        if c1 not in cat1_by_lower or c1 in _SKIP_CATEGORY1_VALUES or any(w in c1 or w in c2 for w in _SKIP_CATEGORY_WORDS):
             continue
         cat1 = cat1_by_lower[c1]
         if cat1 in CATEGORY2_OPTIONS:
@@ -4682,14 +4690,26 @@ def find_matching_category(bol_category_names, threshold=None):
     """
     Vergelijkt de Bol-categorienamen (breed naar specifiek) met de Boekwinkeltjes-
     categorieën, en geeft de best passende (category1, category2) terug —
-    category2 alleen gevuld als er ook een specifiekere subcategorie-match is
-    binnen dezelfde category1 (Hobby/Topografie/Studieboeken).
+    category2 alleen gevuld als een subcategorie goed genoeg past.
     Geeft (None, None) terug als er geen voldoende goede match is.
     """
     if not bol_category_names:
         return None, None
     if threshold is None:
         threshold = int(get_setting("category_match_threshold", "90"))
+
+    # Eerst de specifiekste: past een Bol-categorie goed bij een subcategorie, dan geeft die ook de hoofdcategorie.
+    best_sub, best_sub_ratio = None, 0.0
+    for bol_name in bol_category_names:
+        for c1_value, opts in CATEGORY2_OPTIONS.items():
+            for value, label in opts:
+                if not value:
+                    continue
+                ratio = SequenceMatcher(None, bol_name.lower(), label.lower()).ratio() * 100
+                if ratio > best_sub_ratio:
+                    best_sub_ratio, best_sub = ratio, (c1_value, value)
+    if best_sub is not None and best_sub_ratio >= threshold:
+        return best_sub
 
     best_cat1 = None
     best_cat1_ratio = 0.0
@@ -4702,21 +4722,6 @@ def find_matching_category(bol_category_names, threshold=None):
 
     if best_cat1 is None or best_cat1_ratio < threshold:
         return None, None
-
-    if best_cat1 in CATEGORY2_OPTIONS:
-        best_cat2 = None
-        best_cat2_ratio = 0.0
-        for bol_name in bol_category_names:
-            for value, label in CATEGORY2_OPTIONS[best_cat1]:
-                if not value:
-                    continue
-                ratio = SequenceMatcher(None, bol_name.lower(), label.lower()).ratio() * 100
-                if ratio > best_cat2_ratio:
-                    best_cat2_ratio = ratio
-                    best_cat2 = value
-        if best_cat2 is not None and best_cat2_ratio >= threshold:
-            return best_cat1, best_cat2
-
     return best_cat1, None
 
 
