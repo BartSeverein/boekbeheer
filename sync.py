@@ -286,6 +286,23 @@ def pull_books():
         ensure_shipping_format_column(conn)
         conn.commit()
         with conn.cursor() as cur:
+            # Wat er lokaal al staat, in één keer opgehaald: een boek dat bij Boekwinkeltjes niet veranderd is, hoeft niet opnieuw
+            # weggeschreven te worden (3500 losse schrijfacties over het netwerk kosten minuten). Bij twijfel schrijven we gewoon.
+            cur.execute(
+                "SELECT id, book_number, location, amount, category1, category2, category3, language, author, title, publisher, "
+                "publisher_name, publisher_address, publisher_contact, ean, short_description, long_description, price, "
+                "shipping_cost, shipping_category, shipping_format, listing_date, weblink, pending_push FROM books WHERE id > 0"
+            )
+            local = {r["id"]: r for r in cur.fetchall()}
+            unchanged_ids = []
+
+            def _norm(v):
+                if v is None or v == "":
+                    return None
+                if isinstance(v, (int, float)) or type(v).__name__ == "Decimal":
+                    return round(float(v), 4)
+                return str(v)
+
             for book in api_client.iter_all_books():
                 publisher_name, publisher_address, publisher_contact = _split_publisher(
                     book.get("publisher")
@@ -318,6 +335,25 @@ def pull_books():
                     "weblink": book.get("weblink"),
                     "last_synced_at": _now(),
                 }
+                row = local.get(params["id"])
+                if row is not None and not row["pending_push"]:
+                    pairs = [("book_number", "bookNumber"), ("location", "location"), ("amount", "amount"), ("category1", "category1"),
+                             ("category2", "category2"), ("category3", "category3"), ("language", "language"), ("author", "author"),
+                             ("title", "title"), ("publisher", "publisher"), ("publisher_name", "publisher_name"),
+                             ("publisher_address", "publisher_address"), ("publisher_contact", "publisher_contact"), ("ean", "ean"),
+                             ("short_description", "shortDescription"), ("long_description", "longDescription"), ("price", "price"),
+                             ("shipping_cost", "shippingCost"), ("shipping_category", "shippingCategory"), ("weblink", "weblink")]
+                    if params["sf_known"]:
+                        pairs.append(("shipping_format", "shippingFormat"))
+                    same = all(_norm(row[c]) == _norm(params[k]) for c, k in pairs)
+                    # 'Te koop sinds' schuift nooit naar later: een lokaal oudere datum blijft staan (zie de regel in de update hieronder)
+                    old_d, new_d = _norm(row["listing_date"]), _norm(params["date"])
+                    same = same and (old_d == new_d or (old_d is not None and new_d is not None and old_d < new_d))
+                    if same:
+                        count += 1
+                        seen_ids.append(book.get("id"))
+                        unchanged_ids.append(book.get("id"))
+                        continue
                 cur.execute(
                     """
                     INSERT INTO books (
@@ -356,6 +392,8 @@ def pull_books():
                 if count % PULL_COMMIT_EVERY == 0:
                     conn.commit()
 
+            if unchanged_ids:   # het tijdstip van de laatste controle bijwerken, in één keer
+                cur.execute("UPDATE books SET last_synced_at = %(now)s WHERE id = ANY(%(ids)s)", {"now": _now(), "ids": unchanged_ids})
             # Boeken die lokaal nog bestaan (met een echt, positief id) maar niet meer
             # in deze volledige pull voorkwamen, zijn kennelijk uitverkocht of bij
             # Boekwinkeltjes verwijderd. Die halen we NIET lokaal weg — voorraad
@@ -379,7 +417,8 @@ def pull_books():
             )
             no_format = cur.fetchone()["n"]
         conn.commit()
-        detail = f"{count} {_n(count, 'boek', 'boeken')} verwerkt, {marked_not_in_stock} op voorraad 0 gezet (niet meer bij Boekwinkeltjes)"
+        detail = (f"{count} {_n(count, 'boek', 'boeken')} verwerkt ({count - len(unchanged_ids)} gewijzigd of nieuw), "
+                  f"{marked_not_in_stock} op voorraad 0 gezet (niet meer bij Boekwinkeltjes)")
         if no_format:
             detail += f"; {no_format} {_n(no_format, 'boek heeft', 'boeken hebben')} nog geen verzendformaat"
         _log(conn, "pull", "books", "ok", detail)
@@ -1165,6 +1204,53 @@ def pull_bol_orders():
     return count
 
 
+BW_ORDERS_FULL_EVERY_HOURS = 24      # één keer per dag alle Boekwinkeltjes-orders ophalen (vangt late wijzigingen aan oude orders)
+BW_ORDERS_MIN_PAGES = 3              # bij een gewone sync altijd de nieuwste 3 pagina's (60 orders) bekijken, ook als de eerste al bekend is
+
+
+def pull_orders_smart(force_full=False):
+    """
+    Haalt Boekwinkeltjes-orders op. Sinds er honderden orders zijn, kostte alles ophalen bij élke sync minuten (20 per pagina).
+    Nu: de nieuwste orders eerst; zodra een hele pagina niets nieuws of gewijzigds (status, betaalstatus) bevat, stoppen we.
+    Eén keer per dag (BW_ORDERS_FULL_EVERY_HOURS), of met force_full, gaan alle orders er toch langs.
+    Geeft het aantal verwerkte orders terug.
+    """
+    conn = get_connection()
+    try:
+        last_full = _get_setting(conn, "bw_orders_last_full_pull")
+        due = force_full or not last_full
+        if last_full and not due:
+            try:
+                age = dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(last_full)
+                due = age >= dt.timedelta(hours=BW_ORDERS_FULL_EVERY_HOURS)
+            except ValueError:
+                due = True
+        if due:
+            n = pull_orders()
+            _set_setting(conn, "bw_orders_last_full_pull", _now())
+            return n
+        changed, page = [], 1
+        while page <= 60:   # veiligheidsgrens
+            orders = api_client._extract_list(api_client.get_orders_page(page=page), "orders")
+            if not orders:
+                break
+            ids = [o.get("id") for o in orders if o.get("id") is not None]
+            with conn.cursor() as cur:
+                cur.execute("SELECT id, status, online_payment_status FROM orders WHERE id = ANY(%(ids)s)", {"ids": ids})
+                known = {r["id"]: (r["status"], r["online_payment_status"]) for r in cur.fetchall()}
+            fresh = [o for o in orders if known.get(o.get("id")) != (o.get("status"), o.get("onlinePaymentStatus"))]
+            changed.extend(fresh)
+            if not fresh and page >= BW_ORDERS_MIN_PAGES:
+                break
+            page += 1
+        print(f"  Boekwinkeltjes-orders: {page} pagina's bekeken, {len(changed)} nieuw of gewijzigd.")
+        if not changed:
+            return 0
+        return pull_orders(orders_iter=iter(changed))
+    finally:
+        conn.close()
+
+
 def full_sync():
     # Allereerst de opslagcontrole: is de database vol en dus alleen-lezen, dan falen alle stappen
     # hierna, en dan moet er toch een mail komen. Een fout hierin mag de sync nooit tegenhouden.
@@ -1174,7 +1260,7 @@ def full_sync():
         pass
     init_db()
     n_books = pull_books()
-    n_orders = pull_orders()
+    n_orders = pull_orders_smart()
     try:
         pull_bol_orders()
     except Exception:
