@@ -90,7 +90,7 @@ TOPO_REST = "Landen en volken"            # alle andere topografie-subcategorie√
 
 
 def _parent_labels():
-    """{sublabel: hoofdlabel} uit de nieuwe indeling (dashboard/categories.py); China hoort er alleen op de webshop bij."""
+    """{sublabel: hoofdlabel} uit de nieuwe indeling (dashboard/categories.py)."""
     import importlib.util
     from pathlib import Path
     path = Path(__file__).resolve().parent.parent / "dashboard" / "categories.py"
@@ -102,7 +102,6 @@ def _parent_labels():
         for value, label in mod.CATEGORY2_OPTIONS.get(c1, []):
             if value:
                 out[label] = c1_label
-    out["China"] = "Reizen en topografie"
     return out
 
 
@@ -117,6 +116,8 @@ def nieuw_label_paar(c1, c2):
     sub = SUB.get((c1, c2)) if c2 else None
     if sub is None and c1 == "topografie" and c2:
         sub = TOPO_REST
+    if sub == "China":   # China is op de webshop een eigen hoofdcategorie
+        return ("China", None)
     sub = sub or MAIN[c1][1]
     return (PARENT.get(sub, MAIN[c1][0]) if sub else MAIN[c1][0], sub)
 

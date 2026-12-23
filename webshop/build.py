@@ -1095,21 +1095,25 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
         if b["c2_slug"]:
             s = c["subs"].setdefault(b["c2_slug"], {"label": b["c2_label"], "slug": b["c2_slug"], "books": []})
             s["books"].append(b)
-    # Boeken met een C in de locatie staan óók onder Reizen en topografie > Landen en volken én onder China (een categorie die
-    # alleen de webshop kent), naast hun eigen categorie (Geschiedenis, Romans, ...).
+    # Boeken met een C in de locatie staan óók onder Reizen en topografie > Landen en volken én onder China (een hoofdcategorie
+    # die alleen de webshop kent), naast hun eigen categorie (Geschiedenis, Romans, ...).
     _t_label = next((l for l in c1_labels.values() if l.strip().lower() == "reizen en topografie"), "Reizen en topografie")
     _t_node = tree.setdefault(slugify(_t_label), {"label": _t_label, "slug": slugify(_t_label), "books": [], "subs": {}})
-    for _sub_label in ("Landen en volken", "China"):
-        _sub = _t_node["subs"].setdefault(slugify(_sub_label), {"label": _sub_label, "slug": slugify(_sub_label), "books": []})
-        _ids = {b["id"] for b in _sub["books"]}
-        _extra = [b for b in books if b.get("china_loc") and b["id"] not in _ids]
-        _sub["books"].extend(_extra)
-        _sub["books"].sort(key=lambda b: b["seq"])
-        log(f"China-locatie (C): {len(_extra)} boeken staan ook onder {_t_label} > {_sub_label}.")
-        if not _sub["books"]:
-            del _t_node["subs"][slugify(_sub_label)]
+    _lv = "Landen en volken"
+    _sub = _t_node["subs"].setdefault(slugify(_lv), {"label": _lv, "slug": slugify(_lv), "books": []})
+    _ids = {b["id"] for b in _sub["books"]}
+    _extra = [b for b in books if b.get("china_loc") and b["id"] not in _ids]
+    _sub["books"].extend(_extra)
+    _sub["books"].sort(key=lambda b: b["seq"])
+    log(f"China-locatie (C): {len(_extra)} boeken staan ook onder {_t_label} > {_lv}.")
+    if not _sub["books"]:
+        del _t_node["subs"][slugify(_lv)]
     if not _t_node["subs"] and not _t_node["books"]:
         del tree[slugify(_t_label)]
+    _china = sorted((b for b in books if b.get("china_loc")), key=lambda b: b["seq"])
+    if _china:
+        tree["china"] = {"label": "China", "slug": "china", "books": _china, "subs": {}}
+    log(f"China (hoofdcategorie, alleen webshop): {len(_china)} boeken.")
     top = sorted(tree.values(), key=lambda c: c["label"].lower())
     # opzoektabel voor 'Kijk ook in': 'hoofd' of 'hoofd > sub' (kleine letters) -> (hoofdlabel, sublabel of None, pad)
     cat_ref = {}
