@@ -340,6 +340,28 @@ def _split_publisher(raw):
     return name, address, contact
 
 
+def _bewaar_indeling_stand(conn):
+    """Houdt per dag bij hoeveel boeken Boekwinkeltjes al in de nieuwe categorie-indeling heeft gezet (voor de grafiek op Categoriebeheer)."""
+    try:
+        import json
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) AS totaal, COUNT(*) FILTER (WHERE category1 ~ '^[0-9]+$') AS nieuw FROM books WHERE id > 0"
+            )
+            r = cur.fetchone()
+        hist = {}
+        try:
+            hist = json.loads(_get_setting(conn, "bw_indeling_historie", "{}") or "{}")
+        except Exception:
+            hist = {}
+        hist[dt.date.today().isoformat()] = {"nieuw": int(r["nieuw"]), "totaal": int(r["totaal"])}
+        for k in sorted(hist)[:-120]:
+            del hist[k]
+        _set_setting(conn, "bw_indeling_historie", json.dumps(hist))
+    except Exception:
+        conn.rollback()
+
+
 def pull_books():
     conn = get_connection()
     count = 0
@@ -480,6 +502,7 @@ def pull_books():
             )
             no_format = cur.fetchone()["n"]
         conn.commit()
+        _bewaar_indeling_stand(conn)
         detail = (f"{count} {_n(count, 'boek', 'boeken')} verwerkt ({count - len(unchanged_ids)} gewijzigd of nieuw), "
                   f"{marked_not_in_stock} op voorraad 0 gezet (niet meer bij Boekwinkeltjes)")
         if no_format:
