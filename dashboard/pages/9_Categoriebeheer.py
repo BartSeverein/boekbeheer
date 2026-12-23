@@ -7,7 +7,10 @@ passende Categorie 1 (en eventueel Categorie 2) voor te stellen.
 
 from pathlib import Path
 
+import json
+
 import pandas as pd
+import psycopg2
 import streamlit as st
 
 from common import (
@@ -18,6 +21,7 @@ from common import (
     save_category_subject_mapping,
     get_setting,
     set_setting,
+    get_db_url,
 )
 from categories import CATEGORY1_OPTIONS, CATEGORY2_OPTIONS, english_translation
 
@@ -34,6 +38,39 @@ st.caption(
     "Alleen de kolom 'ISBNdb subjects' is hier aan te passen — de Boekwinkeltjes-kant "
     "ligt vast (de indeling van Boekwinkeltjes: 21 hoofdcategorieën met subcategorieën, zie categories.py)."
 )
+
+
+# ---------- Voortgang van de nieuwe indeling bij Boekwinkeltjes ----------
+st.subheader("📈 Indeling door Boekwinkeltjes")
+st.caption(
+    "Boekwinkeltjes deelt bestaande boeken 's nachts zelf in de nieuwe categorieën in. Hier zie je hoeveel van jouw boeken al een nieuwe "
+    "categorie hebben (de sync haalt dat op). De stand per dag wordt bij elke boekensync bijgewerkt."
+)
+try:
+    _conn = psycopg2.connect(get_db_url())
+    try:
+        with _conn.cursor() as _cur:
+            _cur.execute("SELECT COUNT(*), COUNT(*) FILTER (WHERE category1 ~ '^[0-9]+$') FROM books WHERE id > 0")
+            _totaal, _nieuw = _cur.fetchone()
+    finally:
+        _conn.close()
+    _m1, _m2, _m3 = st.columns(3)
+    _m1.metric("Nieuwe indeling", f"{_nieuw:,}".replace(",", "."))
+    _m2.metric("Nog oude indeling", f"{_totaal - _nieuw:,}".replace(",", "."))
+    _m3.metric("Voortgang", f"{(100 * _nieuw / _totaal) if _totaal else 0:.1f}%")
+    try:
+        _hist = json.loads(get_setting("bw_indeling_historie", "{}") or "{}")
+    except Exception:
+        _hist = {}
+    if len(_hist) >= 2:
+        _df = pd.DataFrame({"Nieuwe indeling": {k: v["nieuw"] for k, v in sorted(_hist.items())}})
+        st.line_chart(_df)
+    else:
+        st.caption("De grafiek verschijnt zodra er minstens twee dagen zijn bijgehouden.")
+except Exception as _e:
+    st.caption(f"De stand kon niet worden opgehaald: {_e}")
+
+st.divider()
 
 
 def _build_category_rows():
