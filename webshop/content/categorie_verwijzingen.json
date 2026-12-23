@@ -1,9 +1,6 @@
 {
- "reizen en topografie > china": [
-  "reizen en topografie > landen en volken"
- ],
  "reizen en topografie > landen en volken": [
-  "reizen en topografie > china"
+  "china"
  ],
  "natuur, dieren en tuin > dieren": [
   "natuur, dieren en tuin > huisdieren",
@@ -63,5 +60,8 @@
  "esoterie en spiritualiteit > spiritualiteit": [
   "esoterie en spiritualiteit > esoterie algemeen",
   "esoterie en spiritualiteit > meditatie en yoga"
+ ],
+ "china": [
+  "reizen en topografie > landen en volken"
  ]
 }
