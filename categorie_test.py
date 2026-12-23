@@ -1,26 +1,32 @@
 """
-categorie_test.py — ALLEEN LEZEN. Haalt alle boeken bij Boekwinkeltjes op en toont welke waarden category1/category2/category3
-daar nu in staan (met aantallen), zodat te zien is in welke notatie de nieuwe categorieën via de API gaan.
-Er worden geen boekgegevens opgeslagen of gewijzigd en niets naar de database geschreven.
+categorie_test.py — ALLEEN LEZEN. Laat zien wat de Boekwinkeltjes-API over categorieën teruggeeft:
+  1. GET /categories: de lijst met nieuwe categorieën (structuur en eerste items);
+  2. een paar boeken uit GET /books: welke velden er zijn (categoryId, category1, category2, category3) en hun waarden.
+Er wordt niets opgeslagen of gewijzigd.
 """
-from collections import Counter
+import json
 
 import api_client
 
-c1, c2, pair, c3 = Counter(), Counter(), Counter(), Counter()
-total = 0
-for book in api_client.iter_all_books():
-    total += 1
-    a, b, c = book.get("category1"), book.get("category2"), book.get("category3")
-    c1[a] += 1
-    c2[b] += 1
-    c3[c] += 1
-    pair[(a, b)] += 1
-print(f"\n{total} boeken bekeken.\n")
-print("category1 (waarde: aantal):")
-for k, n in c1.most_common(60):
-    print(f"  {k!r}: {n}")
-print("\nhoogste combinaties category1 / category2:")
-for (a, b), n in pair.most_common(40):
-    print(f"  {a!r} / {b!r}: {n}")
-print(f"\ncategory2 verschillende waarden: {len(c2)}; category3 verschillende waarden: {len(c3)}")
+print("=== GET /categories ===")
+try:
+    data = api_client._request("GET", "/categories")
+except Exception as e:   # noqa: BLE001
+    data = None
+    print(f"Mislukt: {e}")
+if data is not None:
+    text = json.dumps(data, ensure_ascii=False, indent=1)
+    print(f"Type: {type(data).__name__}; lengte van de JSON: {len(text)} tekens")
+    print(text[:3500])
+    items = api_client._extract_list(data, "categories") if isinstance(data, (dict, list)) else []
+    print(f"\nAantal items op het hoogste niveau: {len(items)}")
+    if items and isinstance(items[0], dict):
+        print("Velden van een item:", sorted(items[0].keys()))
+
+print("\n=== Eerste boeken uit GET /books ===")
+page = api_client.get_books_page(page=1, per_page=5)
+books = api_client._extract_list(page, "books")
+for b in books[:5]:
+    print({k: b.get(k) for k in ("id", "title", "categoryId", "category1", "category2", "category3") if k in b or k == "categoryId"})
+if books:
+    print("Alle velden van een boek:", sorted(books[0].keys()))
