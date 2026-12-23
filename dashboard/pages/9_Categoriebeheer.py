@@ -50,12 +50,99 @@ def _build_category_rows():
     return rows
 
 
+# ---------- Opschonen van de subjects ----------
+# Algemene woorden die in bijna elke categorie voorkomen en dus niets zeggen over één categorie.
+_ALGEMEEN = {
+    "fiction", "novels", "novel", "love", "crime", "mystery", "mysteries", "murder", "suspense", "general", "history", "literature",
+    "science", "art", "arts", "books", "book", "non-fiction", "nonfiction", "juvenile fiction", "juvenile nonfiction", "adult", "women",
+    "men", "life", "family", "stories", "story", "short stories", "children", "education", "religion", "culture", "society", "world",
+    "fictie", "romans", "roman", "liefde", "misdaad", "geschiedenis", "literatuur", "wetenschap", "kunst", "boeken", "algemeen", "verhalen",
+}
+_MAX_LENGTE = 40
+
+
+def _norm(term):
+    return " ".join(str(term).strip().split())
+
+
+def _opschonen(rows, subjects_by_key):
+    """
+    Bepaalt welke subjects blijven. Geeft (nieuw, verwijderd): nieuw = {(cat1, cat2): [termen]},
+    verwijderd = lijst (label, term, reden). Regels:
+      1. weg: te lang (> 40 tekens), met een puntkomma (trefwoordenlijst), korter dan 3 tekens of alleen cijfers;
+      2. een term die gelijk is aan de naam van een categorie (Nederlands of Engels) blijft alleen bij die categorie;
+      3. weg: algemene woorden (fiction, novels, love, crime, history ...);
+      4. staat een term in één categorie of alleen binnen één hoofdcategorie: blijft bij de subcategorie (niet bij de hoofdcategorie);
+         staat hij in meerdere hoofdcategorieën of in meerdere subcategorieën: weg (te onduidelijk).
+    """
+    info = {}
+    for r in rows:
+        dutch = r["label"].split(" > ")[-1].strip().lower()
+        info[(r["category1"], r["category2"])] = {"label": r["label"], "names": {dutch, english_translation(dutch.capitalize()).lower(), english_translation(r["label"].split(" > ")[-1]).lower()}}
+    removed = []
+    cleaned = {}
+    owners = {}   # term (kleine letters) -> [keys]
+    for key, terms in subjects_by_key.items():
+        keep = []
+        for t in terms:
+            t = _norm(t)
+            low = t.lower()
+            if not t:
+                continue
+            if len(t) > _MAX_LENGTE or ";" in t:
+                removed.append((info.get(key, {}).get("label", str(key)), t[:60], "te lang of trefwoordenlijst"))
+            elif len(t) < 3 or low.isdigit():
+                removed.append((info.get(key, {}).get("label", str(key)), t, "te kort"))
+            else:
+                keep.append(t)
+        cleaned[key] = list(dict.fromkeys(keep))   # dubbelen (ook hoofdletters) komen er niet dubbel in
+        seen = set()
+        uniq = []
+        for t in cleaned[key]:
+            if t.lower() not in seen:
+                seen.add(t.lower())
+                uniq.append(t)
+        cleaned[key] = uniq
+        for t in uniq:
+            owners.setdefault(t.lower(), []).append(key)
+
+    result = {key: [] for key in subjects_by_key}
+    for key, terms in cleaned.items():
+        label = info.get(key, {}).get("label", str(key))
+        for t in terms:
+            low = t.lower()
+            keys = owners[low]
+            named = [k for k in keys if low in info.get(k, {}).get("names", set())]
+            if named:                                  # regel 2
+                if key in named and len(named) == 1:
+                    result[key].append(t)
+                else:
+                    removed.append((label, t, "hoort bij een categorie met deze naam"))
+                continue
+            if low in _ALGEMEEN:                       # regel 3
+                removed.append((label, t, "te algemeen"))
+                continue
+            if len(keys) == 1:                         # regel 4
+                result[key].append(t)
+                continue
+            families = {k[0] for k in keys}
+            subs = [k for k in keys if k[1]]
+            if len(families) == 1 and len(subs) == 1:
+                if key == subs[0]:
+                    result[key].append(t)
+                else:
+                    removed.append((label, t, "staat al bij de subcategorie"))
+            else:
+                removed.append((label, t, "komt in meerdere categorieën voor"))
+    return result, removed
+
+
 rows = _build_category_rows()
 existing = {(m["boekwinkeltjes_category1"], m["boekwinkeltjes_category2"]): m["subjects"] or "" for m in get_category_subject_mappings()}
 
 for row in rows:
     stored = existing.get((row["category1"], row["category2"]), "")
-    row["subjects_display"] = ", ".join(s.strip() for s in stored.split("|") if s.strip())
+    row["subjects_display"] = " | ".join(s.strip() for s in stored.split("|") if s.strip())
 
 st.divider()
 
@@ -78,8 +165,37 @@ with st.expander("⚙️ Automatisch aanvullen via ISBNdb"):
             save_category_subject_mapping(row["category1"], row["category2"], "|".join(found))
             progress.progress((i + 1) / len(rows), text=f"{i + 1}/{len(rows)}: {row['label']}")
         progress.empty()
-        st.success("Klaar! De tabel hieronder toont de nieuwe resultaten.")
+        # Direct opschonen: ISBNdb geeft ook trefwoordenlijsten en algemene woorden terug
+        _raw = {(m["boekwinkeltjes_category1"], m["boekwinkeltjes_category2"]): [x for x in (m["subjects"] or "").split("|") if x.strip()]
+                for m in get_category_subject_mappings()}
+        _clean, _removed = _opschonen(rows, _raw)
+        for key, terms in _clean.items():
+            save_category_subject_mapping(key[0], key[1], "|".join(terms))
+        st.success(f"Klaar, en opgeschoond ({len(_removed)} termen verwijderd). De tabel hieronder toont de nieuwe resultaten.")
         st.rerun()
+
+with st.expander("🧹 Opschonen"):
+    st.caption(
+        "Haalt rommel uit de subjects: trefwoordenlijsten, te algemene woorden (fiction, love, history ...) en termen die in meer "
+        "dan één categorie staan. Een term die precies de naam van een categorie is, blijft bij die categorie. "
+        "Eerst zie je wat er verdwijnt; pas bij 'Opschonen toepassen' wordt het opgeslagen."
+    )
+    _stored = {(r["category1"], r["category2"]): [x.strip() for x in existing.get((r["category1"], r["category2"]), "").split("|") if x.strip()]
+               for r in rows}
+    _clean, _removed = _opschonen(rows, _stored)
+    _before = sum(len(v) for v in _stored.values())
+    st.write(f"Nu: **{_before}** termen. Na opschonen: **{_before - len(_removed)}**. Verwijderd: **{len(_removed)}**.")
+    if _removed:
+        _rdf = pd.DataFrame(_removed, columns=["Categorie", "Term", "Reden"])
+        st.dataframe(_rdf, width="stretch", height=300)
+        st.caption("Per reden: " + "; ".join(f"{k}: {v}" for k, v in _rdf["Reden"].value_counts().items()))
+        if st.button("Opschonen toepassen"):
+            for key, terms in _clean.items():
+                save_category_subject_mapping(key[0], key[1], "|".join(terms))
+            st.success(f"Klaar: {len(_removed)} termen verwijderd.")
+            st.rerun()
+    else:
+        st.info("Niets op te schonen.")
 
 st.divider()
 
@@ -95,14 +211,14 @@ edited_df = st.data_editor(
     column_config={
         "Boekwinkeltjes categorie": st.column_config.TextColumn("Boekwinkeltjes categorie", disabled=True),
         "ISBNdb subjects": st.column_config.TextColumn(
-            "ISBNdb subjects", help="Kommagescheiden lijst van ISBNdb-subjectnamen"
+            "ISBNdb subjects", help="Lijst van ISBNdb-subjectnamen, gescheiden door | (een term mag zelf komma's bevatten)"
         ),
     },
 )
 
 if st.button("Opslaan", type="primary"):
     for row, (_, edited_row) in zip(rows, edited_df.iterrows()):
-        subjects_list = [s.strip() for s in str(edited_row["ISBNdb subjects"]).split(",") if s.strip()]
+        subjects_list = [s.strip() for s in str(edited_row["ISBNdb subjects"]).split("|") if s.strip()]
         save_category_subject_mapping(row["category1"], row["category2"], "|".join(subjects_list))
     st.success("Opgeslagen.")
     st.rerun()
