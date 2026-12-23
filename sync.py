@@ -27,6 +27,68 @@ import notifications
 from db import get_connection, init_db
 
 
+# ---------- Categorieën (nieuwe indeling van Boekwinkeltjes: categoryId) ----------
+_SUB_PARENT = None
+
+
+def _sub_parent():
+    """{waarde van subcategorie: waarde van hoofdcategorie} uit dashboard/categories.py (de ids zijn die van Boekwinkeltjes)."""
+    global _SUB_PARENT
+    if _SUB_PARENT is None:
+        import importlib.util
+        from pathlib import Path
+        path = Path(__file__).resolve().parent / "dashboard" / "categories.py"
+        spec = importlib.util.spec_from_file_location("sync_categories", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _SUB_PARENT = {str(k): str(v) for k, v in mod.SUB_PARENT.items()}
+    return _SUB_PARENT
+
+
+def _is_new_category(value):
+    return value is not None and str(value).strip().isdigit()
+
+
+def _category_id_for_row(row):
+    """categoryId voor Boekwinkeltjes: de subcategorie als die er is, anders de hoofdcategorie. None bij een oude (tekst)waarde."""
+    for key in ("category2", "category1"):
+        if _is_new_category(row.get(key)):
+            return int(str(row[key]).strip())
+    return None
+
+
+def _category_payload(row, for_create):
+    """
+    Categoriegegevens voor een POST (aanmaken) of PATCH (wijzigen). Nieuwe indeling: alleen categoryId (category1/category2
+    meesturen zou categoryId bij Boekwinkeltjes weer leegmaken). Een boek met een oude tekstwaarde: bij aanmaken sturen we de
+    oude velden mee (blijven werken, Boekwinkeltjes deelt ze 's nachts zelf in); bij wijzigen laten we de categorie ongemoeid.
+    """
+    cid = _category_id_for_row(row)
+    if cid is not None:
+        return {"categoryId": cid}
+    if for_create:
+        return {"category1": row["category1"], "category2": row["category2"], "category3": row["category3"]}
+    return {}
+
+
+def _categories_from_api(book, local_row=None):
+    """
+    (category1, category2) om op te slaan voor een boek uit de API. Heeft het boek een categoryId, dan zetten we dat om naar
+    onze twee velden (hoofd- en subcategorie, met dezelfde cijfers). Heeft het er nog geen (Boekwinkeltjes deelt in 's nachts in),
+    dan blijft een nieuwe waarde die wij lokaal al hebben staan en nemen we anders de oude velden uit de API over.
+    """
+    cid = book.get("categoryId")
+    if cid is not None:
+        cid = str(cid)
+        parent = _sub_parent().get(cid)
+        if parent:
+            return parent, cid
+        return cid, None
+    if local_row is not None and _is_new_category(local_row.get("category1")):
+        return local_row["category1"], local_row.get("category2")
+    return book.get("category1"), book.get("category2")
+
+
 def _now():
     return dt.datetime.now(dt.timezone.utc).isoformat()
 
@@ -307,13 +369,14 @@ def pull_books():
                 publisher_name, publisher_address, publisher_contact = _split_publisher(
                     book.get("publisher")
                 )
+                _c1, _c2 = _categories_from_api(book, local.get(book.get("id")))
                 params = {
                     "id": book.get("id"),
                     "bookNumber": book.get("bookNumber"),
                     "location": book.get("location"),
                     "amount": book.get("amount"),
-                    "category1": book.get("category1"),
-                    "category2": book.get("category2"),
+                    "category1": _c1,
+                    "category2": _c2,
                     "category3": book.get("category3"),
                     "language": _normalize_language(book.get("language")),
                     "author": book.get("author"),
@@ -556,9 +619,7 @@ def push_pending_books():
                     "bookNumber": row["book_number"],
                     "location": row["location"],
                     "amount": row["amount"],
-                    "category1": row["category1"],
-                    "category2": row["category2"],
-                    "category3": row["category3"],
+                    **_category_payload(row, for_create=False),
                     "language": to_bw_language(row["language"]),
                     "author": row["author"],
                     "title": row["title"],
@@ -1308,9 +1369,7 @@ def _create_one_book_at_boekwinkeltjes(cur, row):
         "bookNumber": row["book_number"],
         "location": row["location"],
         "amount": row["amount"],
-        "category1": row["category1"],
-        "category2": row["category2"],
-        "category3": row["category3"],
+        **_category_payload(row, for_create=True),
         "language": to_bw_language(row["language"]),
         "author": row["author"],
         "title": row["title"],
