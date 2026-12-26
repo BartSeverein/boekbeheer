@@ -1375,6 +1375,16 @@ _SHIPPING_FORMAT_COLUMN_CHECKED = False
 _BOL_RESTOCK_COLUMN_CHECKED = False
 
 
+def _add_column_if_missing(cur, table, column, ddl):
+    """Maakt een kolom alleen aan als hij ontbreekt. Een ALTER TABLE ... IF NOT EXISTS vraagt namelijk altijd een exclusief slot
+    op de tabel, ook als er niets te wijzigen valt, en dat kan met een lopende sync tot een deadlock leiden."""
+    cur.execute(
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = %s AND column_name = %s",
+        (table, column))
+    if cur.fetchone() is None:
+        cur.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {ddl}")
+
+
 def _ensure_bol_restock_column(cur):
     """Zorgt dat books.bol_restock bestaat (de vlag 'voorraad is in de app van 0 omhoog gezet, zet het ook bij Bol weer klaar')."""
     global _BOL_RESTOCK_COLUMN_CHECKED
@@ -1416,7 +1426,7 @@ def _ensure_weight_column(cur):
         )
         if cur.fetchone() is None:
             cur.execute("ALTER TABLE books ADD COLUMN IF NOT EXISTS weight_g INTEGER")
-        cur.execute("ALTER TABLE books ADD COLUMN IF NOT EXISTS weight_estimated BOOLEAN")
+        _add_column_if_missing(cur, "books", "weight_estimated", "BOOLEAN")
         _WEIGHT_COLUMN_CHECKED = True
 
 
@@ -1777,7 +1787,7 @@ def _ensure_web_photos_checked_column():
     conn = psycopg2.connect(get_db_url())
     try:
         with conn.cursor() as cur:
-            cur.execute("ALTER TABLE books ADD COLUMN IF NOT EXISTS web_photos_checked_at TIMESTAMPTZ")
+            _add_column_if_missing(cur, "books", "web_photos_checked_at", "TIMESTAMPTZ")
         conn.commit()
     finally:
         conn.close()
