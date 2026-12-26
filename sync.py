@@ -181,6 +181,16 @@ def ensure_shipping_format_column(conn):
     _SHIPPING_FORMAT_COLUMN_CHECKED = True
 
 
+def _add_column_if_missing(cur, table, column, ddl):
+    """Maakt een kolom alleen aan als hij ontbreekt. Een ALTER TABLE ... IF NOT EXISTS vraagt namelijk altijd een exclusief slot
+    op de tabel, ook als er niets te wijzigen valt, en dat kan met een lopende sync tot een deadlock leiden."""
+    cur.execute(
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = %s AND column_name = %s",
+        (table, column))
+    if cur.fetchone() is None:
+        cur.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {ddl}")
+
+
 def get_shipping_costs_setting(conn):
     """(briefpost, pakketpost) zoals ingesteld op 'Hulp en instellingen'; onleesbaar of niet ingesteld = standaardbedrag."""
     with conn.cursor() as cur:
@@ -340,28 +350,6 @@ def _split_publisher(raw):
     return name, address, contact
 
 
-def _bewaar_indeling_stand(conn):
-    """Houdt per dag bij hoeveel boeken Boekwinkeltjes al in de nieuwe categorie-indeling heeft gezet (voor de grafiek op Categoriebeheer)."""
-    try:
-        import json
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT COUNT(*) AS totaal, COUNT(*) FILTER (WHERE category1 ~ '^[0-9]+$') AS nieuw FROM books WHERE id > 0"
-            )
-            r = cur.fetchone()
-        hist = {}
-        try:
-            hist = json.loads(_get_setting(conn, "bw_indeling_historie", "{}") or "{}")
-        except Exception:
-            hist = {}
-        hist[dt.date.today().isoformat()] = {"nieuw": int(r["nieuw"]), "totaal": int(r["totaal"])}
-        for k in sorted(hist)[:-120]:
-            del hist[k]
-        _set_setting(conn, "bw_indeling_historie", json.dumps(hist))
-    except Exception:
-        conn.rollback()
-
-
 def pull_books():
     conn = get_connection()
     count = 0
@@ -502,7 +490,6 @@ def pull_books():
             )
             no_format = cur.fetchone()["n"]
         conn.commit()
-        _bewaar_indeling_stand(conn)
         detail = (f"{count} {_n(count, 'boek', 'boeken')} verwerkt ({count - len(unchanged_ids)} gewijzigd of nieuw), "
                   f"{marked_not_in_stock} op voorraad 0 gezet (niet meer bij Boekwinkeltjes)")
         if no_format:
@@ -4665,8 +4652,8 @@ def take_weekly_stock_snapshot():
                 "AND table_name = 'weekly_stock_snapshots' AND column_name = 'bol_value'"
             )
             if cur.fetchone() is None:
-                cur.execute("ALTER TABLE weekly_stock_snapshots ADD COLUMN IF NOT EXISTS bw_value NUMERIC")
-                cur.execute("ALTER TABLE weekly_stock_snapshots ADD COLUMN IF NOT EXISTS bol_value NUMERIC")
+                _add_column_if_missing(cur, "weekly_stock_snapshots", "bw_value", "NUMERIC")
+                _add_column_if_missing(cur, "weekly_stock_snapshots", "bol_value", "NUMERIC")
             conn.commit()
             cur.execute(
                 """
@@ -4944,10 +4931,10 @@ BOL_IMAGES_RETRY_MINUTES = 30  # tussen twee pogingen voor hetzelfde boek (een n
 
 def _ensure_bol_image_columns(conn):
     with conn.cursor() as cur:
-        cur.execute("ALTER TABLE bol_offer_mapping ADD COLUMN IF NOT EXISTS images_hash TEXT")
-        cur.execute("ALTER TABLE bol_offer_mapping ADD COLUMN IF NOT EXISTS images_attempts INTEGER NOT NULL DEFAULT 0")
-        cur.execute("ALTER TABLE bol_offer_mapping ADD COLUMN IF NOT EXISTS images_sent_at TIMESTAMPTZ")
-        cur.execute("ALTER TABLE bol_offer_mapping ADD COLUMN IF NOT EXISTS images_last_try TIMESTAMPTZ")
+        _add_column_if_missing(cur, "bol_offer_mapping", "images_hash", "TEXT")
+        _add_column_if_missing(cur, "bol_offer_mapping", "images_attempts", "INTEGER NOT NULL DEFAULT 0")
+        _add_column_if_missing(cur, "bol_offer_mapping", "images_sent_at", "TIMESTAMPTZ")
+        _add_column_if_missing(cur, "bol_offer_mapping", "images_last_try", "TIMESTAMPTZ")
     conn.commit()
 
 
