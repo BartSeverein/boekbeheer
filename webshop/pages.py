@@ -397,11 +397,7 @@ class Site:
         stock_note = self.t("p_copies", n=b["amount"]) if b["amount"] > 1 else self.t("p_last_copy")
         free = self.free_amount()
         free_line = f'<p class="small">{esc(self.t("p_free_book", amount=free))}</p>' if free else ""
-        keur_i = ""
-        if self.keur:
-            ki = self.keur["icon"]
-            # Bewust geen link: het is alleen een extra geruststelling, en niemand moet hier per ongeluk heen klikken i.p.v. naar de winkelwagen.
-            keur_i = (f'<span class="keur-i"><img src="/{ki[0]}" width="{ki[1]}" height="{ki[2]}" alt="WebwinkelKeur" title="WebwinkelKeur"></span>')
+        keur_i = ""   # logo naast de knop is verwijderd (WebwinkelKeur staat al in de kop en de footer)
         buy = (
             f'<p class="price">{self.eur(b["price_cents"])}</p><p class="ship il">{icon("truck")}<span>{esc(self.t("p_in_stock"))}{esc(stock_note)}. '
             f'{esc(self.t("p_ship_line" if len(cfg["countries"]) > 1 else "p_ship_line_one", ship=ship))}</span></p>'
