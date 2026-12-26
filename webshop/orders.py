@@ -9,6 +9,7 @@ import sqlite3
 from zoneinfo import ZoneInfo
 
 AMS = ZoneInfo("Europe/Amsterdam")
+INVITE_COUNTRIES = ("NL", "BE")   # WebwinkelKeur-uitnodigingen alleen naar kopers uit deze landen
 
 
 def local_time(ts):
@@ -51,7 +52,7 @@ def read_paid_orders(shop_db_path):
     return orders
 
 
-def sync_intime_status(conn, shop_db_path, key, execute=True, log=print, get=None):
+def sync_intime_status(conn, shop_db_path, key, execute=True, log=print, get=None, invite=None):
     """
     Terugkoppeling van Intime: zodra daar voor een webshop-bestelling een label is gemaakt (er is dan een track-and-trace-code),
     gaat de bestelling in het dashboard van 'Wachten op verzending' naar 'Verstuurd en betaald' en komt de code in de notitie.
@@ -96,7 +97,21 @@ def sync_intime_status(conn, shop_db_path, key, execute=True, log=print, get=Non
                     "UPDATE orders SET status = 'shipped_paid', note = CASE WHEN COALESCE(note, '') = '' THEN %(t)s ELSE note || ' | ' || %(t)s END "
                     "WHERE id = ANY(%(ids)s) AND status = 'wait_for_shipping'",
                     {"t": f"Track & trace: {track}", "ids": units})
+                changed_rows = cur.rowcount
             conn.commit()
+            if invite and changed_rows:   # uitnodiging voor een beoordeling (WebwinkelKeur), één keer per bestelling
+                try:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT buyer_email, buyer_name, buyer_country FROM orders WHERE id = ANY(%(ids)s) AND buyer_email IS NOT NULL LIMIT 1", {"ids": units})
+                        buyer = cur.fetchone()
+                    if buyer and buyer["buyer_email"]:
+                        land = (buyer["buyer_country"] or "").strip().upper()
+                        if land in INVITE_COUNTRIES:   # alleen kopers uit Nederland of België (volgens het adres van de bestelling)
+                            invite(buyer["buyer_email"], buyer["buyer_name"], o["id"])
+                        else:
+                            log(f"WebwinkelKeur: geen uitnodiging voor bestelling #{o['id']} (land {land or 'onbekend'}).")
+                except Exception as exc:   # een storing bij WebwinkelKeur mag de verzendstatus nooit tegenhouden
+                    log(f"WebwinkelKeur: uitnodiging voor bestelling #{o['id']} overgeslagen ({exc}).")
         changed += 1
     return changed
 

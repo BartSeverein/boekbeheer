@@ -192,6 +192,9 @@ def shop_config():
         "smtp_from": (os.environ.get("WEBSHOP_SMTP_FROM") or "").strip(),
         "phone": os.environ.get("WEBSHOP_PHONE") or "",
         "intime_key": (os.environ.get("WEBSHOP_INTIME_KEY") or "").strip(),
+        "wwk_id": (os.environ.get("WEBWINKELKEUR_ID") or "").strip(),
+        "wwk_code": (os.environ.get("WEBWINKELKEUR_CODE") or "").strip(),
+        "wwk_delay": int((os.environ.get("WEBWINKELKEUR_DELAY") or "5").strip() or 5),
     }
 
 

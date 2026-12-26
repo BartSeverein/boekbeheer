@@ -40,6 +40,7 @@ class Site:
         self.cfg = cfg
         self.logo = logo  # (bestandsnaam, breedte, hoogte) of None
         self.err_img = None  # foto voor de 404-pagina: (bestandsnaam, breedte, hoogte)
+        self.wwk = None   # beoordelingen WebwinkelKeur {'avg', 'amount'} (alleen Nederlands)
         self.keur = None  # keurmerk (alleen Nederlands): {"full": (naam, b, h), "icon": (naam, b, h)}
         self.css = css_name
         self.js = js_name
@@ -168,11 +169,17 @@ class Site:
             f'<button type="button" class="sclose ghost" aria-label="{esc(self.t("p_close"))}">{icon("close")}</button></form>'
             f'<a href="{self.L("/winkelwagen/")}" id="cartlink" class="il" rel="nofollow">{icon("cart")}<span id="cartlabel">{esc(self.t("p_cart"))}</span><span id="cartn" class="cn"></span></a>{keur}</header><main>'
         )
+        wwk_link = ""
+        if self.wwk:
+            _avg = f'{self.wwk["avg"]:.1f}'.replace(".", ",")
+            wwk_link = (f'<a href="{KEUR_URL}" target="_blank" rel="noopener" class="il">{icon("info")}'
+                        f'WebwinkelKeur: {_avg} van 5 ({self.wwk["amount"]} beoordelingen)</a>')
         footer = (
             f'</main><footer><a href="{self.L("/voorwaarden/")}" class="il">{icon("info")}{esc(self.t("p_terms"))}</a>'
             f'<a href="{self.L("/klachten/")}" class="il">{icon("gauge_low")}{esc(self.t("p_complaints"))}</a>'
             f'<a href="{self.L("/privacy/")}" class="il">{icon("privacy")}{esc(self.t("p_privacy"))}</a>'
             + f'<a href="{self.L("/contact/")}" class="il">{icon("account_details")}{esc(self.t("p_contact"))}</a>'
+            + wwk_link
             + f'<span class="il">{icon("copyright")}2001-{cfg["year"]}, {esc(cfg["copyright_name"])}</span>'
             + "</footer>"
         )

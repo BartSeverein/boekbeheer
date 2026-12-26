@@ -89,7 +89,10 @@ def publish(mode="full", execute=False, max_minutes=120, allow_overwrite=False, 
                 conn.commit()
             if cfg.get("intime_key"):
                 try:
-                    n_ship = sync_intime_status(conn, shop_db, cfg["intime_key"], execute=execute, log=log)
+                    from . import webwinkelkeur
+                    _inv = (lambda email, name, order_no: webwinkelkeur.send_invitation(cfg, email, name, order_no, log=log)) \
+                        if (execute and webwinkelkeur.configured(cfg)) else None
+                    n_ship = sync_intime_status(conn, shop_db, cfg["intime_key"], execute=execute, log=log, invite=_inv)
                     log(f"Intime: {n_ship} webshop-bestelling(en) op 'verstuurd' gezet.")
                 except Exception as exc:  # een storing bij Intime mag het bijwerken van de webshop nooit tegenhouden
                     log(f"Intime-terugkoppeling overgeslagen: {exc}")

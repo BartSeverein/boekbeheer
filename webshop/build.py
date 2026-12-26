@@ -1043,6 +1043,14 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
         with Image.open(logo_file) as im:
             logo = (lname, im.size[0], im.size[1])
 
+    _wwk_summary = None   # beoordelingen van WebwinkelKeur (footer, alleen Nederlands); zonder instellingen of bij een storing niets tonen
+    try:
+        from . import webwinkelkeur as _wwk
+        _wwk_summary = _wwk.fetch_summary(cfg, log=log)
+        if _wwk_summary:
+            log(f"WebwinkelKeur: {_wwk_summary['avg']:.1f} gemiddeld uit {_wwk_summary['amount']} beoordelingen.")
+    except Exception as _exc:
+        log(f"WebwinkelKeur: beoordelingen overgeslagen ({_exc}).")
     keur = None   # keurmerk WebwinkelKeur (alleen op de Nederlandse pagina's; voor de andere talen geldt ValuedShops)
     _kf, _ki = HERE / "assets" / "webkeur.png", HERE / "assets" / "webkeur-icon.png"
     if _kf.exists() and _ki.exists():
@@ -1163,6 +1171,7 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
         site = Site(cfg, css_name, js_name, buttons, logo, lang, tagline, more_cats=sum(x['count'] for x in rest_buttons))
         site.err_img = err_img
         site.keur = keur if lang == "nl" else None
+        site.wwk = _wwk_summary if lang == "nl" else None
 
         def emit(path, html, site=site):
             nonlocal count_pages
