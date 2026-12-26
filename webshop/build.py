@@ -933,7 +933,11 @@ def _write_server_files(out_dir, cfg, data_dir):
             for _l in ["nl"] + [x for x in cfg["langs"] if x != "nl"]:
                 _o, _n = i18n.localize(_old, _l), i18n.localize(_new, _l)
                 if _o != _n:
-                    _lines.append(f"Redirect 301 {_o.rstrip('/')}/ {_n}")
+                    if _o.strip("/").count("/") == (1 if _l == "nl" else 2):
+                        # oude hoofdcategorie: ook alles eronder (onbekende subpaden) gaat naar de nieuwe pagina, zonder het restpad erachter te plakken
+                        _lines.append(f"RedirectMatch 301 ^{_o.rstrip('/')}/ {_n}")
+                    else:
+                        _lines.append(f"Redirect 301 {_o.rstrip('/')}/ {_n}")
         _redir = "\n".join(_lines) + "\n"
     _write(out_dir, ".htaccess", HTACCESS + _redir)
     for name in ("lib.php", "checkout.php", "code.php", "search.php", "stock.php", "purge.php", "webhook.php", "status.php", "mailtest.php"):
@@ -1306,6 +1310,23 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
         _write(out_dir, "sitemap.xml", f"{_hdr}<sitemapindex {_ns}>" + "".join(f"<sitemap><loc>{base_url}/sitemap-{n}.xml</loc></sitemap>" for n in range(1, len(_chunks) + 1)) + "</sitemapindex>")
     disallow = "".join(f"Disallow: {i18n.localize(p, l)}\n" for l in langs for p in ("/zoeken/", "/winkelwagen/", "/afrekenen/", "/bedankt/"))
     _write(out_dir, "robots.txt", "User-agent: *\n" + disallow + "Disallow: /*.php\n" + f"Sitemap: {base_url}/sitemap.xml\n")
+    # llms.txt: korte samenvatting van de winkel voor AI-assistenten (Markdown, in de hoofdmap)
+    _ll = [f"# {cfg['name']}", "",
+           f"> Webshop met tweedehands en nieuwe boeken van {cfg['owner_name'] or cfg['name']}. Ruim {len(books)} boeken in {len(top)} categorieën, "
+           f"persoonlijk verzonden. Prijzen in euro; bestellen kan direct in de webshop.", "",
+           "## Categorieën", ""]
+    for _c in sorted(top, key=lambda c: -len(c["books"])):
+        _subs = ", ".join(s["label"] for s in sorted(_c["subs"].values(), key=lambda s: s["label"].lower())[:6])
+        _ll.append(f"- [{_c['label']}]({base_url}/categorie/{_c['slug']}/): {len(_c['books'])} boeken" + (f"; onder meer {_subs}" if _subs else ""))
+    _ll += ["", "## Informatie", ""]
+    for _p, _n in (("/voorwaarden/", "Algemene voorwaarden en verzendkosten"), ("/klachten/", "Klachtenregeling"),
+                   ("/privacy/", "Privacyverklaring"), ("/contact/", "Contact")):
+        _ll.append(f"- [{_n}]({base_url}{_p})")
+    _ll += ["", "## Overig", "", f"- [Sitemap]({base_url}/sitemap.xml)"]
+    if len(langs) > 1:
+        _ll.append("- Ook beschikbaar in het " + ", ".join({"en": "Engels", "de": "Duits", "fr": "Frans"}.get(x, x) for x in langs if x != "nl")
+                   + f" (bijvoorbeeld {base_url}/{[x for x in langs if x != 'nl'][0]}/).")
+    _write(out_dir, "llms.txt", "\n".join(_ll) + "\n")
     if cfg.get("indexnow") and cfg.get("indexnow_key"):
         _write(out_dir, f"{cfg['indexnow_key']}.txt", cfg["indexnow_key"])   # IndexNow: bewijs dat de site van ons is
 

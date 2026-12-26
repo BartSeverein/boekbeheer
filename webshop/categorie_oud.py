@@ -170,6 +170,8 @@ def oude_paden(slugify):
         out[oud_pad(c1, None)] = nieuw_label_paar(c1, "")
     for c1, c2 in _OUDE_SUBS:
         out[oud_pad(c1, c2)] = nieuw_label_paar(c1, c2)
+        # ook het pad zoals het vóór de samenvoeging van groepen was (hoofd/sub), voor oude links en zoekresultaten
+        out.setdefault(f"/categorie/{slugify(_OUDE_HOOFDLABEL.get(c1, c1))}/{slugify(c2)}/", nieuw_label_paar(c1, c2))
     for label, target in GROEP_NAAR_NIEUW.items():   # de hoofdpagina van een samengevoegde groep
         out[f"/categorie/{slugify(label)}/"] = target
     return out

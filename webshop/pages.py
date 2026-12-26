@@ -53,6 +53,15 @@ class Site:
     def t(self, key, **kw):
         return i18n.t(key, self.lang, **kw)
 
+    def fit_title(self, *options, limit=50):
+        """Eerste variant waarvan de hele paginatitel (met ' | winkelnaam') binnen `limit` tekens blijft; past geen enkele, dan wordt de laatste ingekort."""
+        room = limit - len(" | ") - len(self.cfg["name"])
+        cleaned = [re.sub(r"\s+", " ", o or "").strip() for o in options]
+        for o in cleaned:
+            if len(o) <= room:
+                return o
+        return trim(cleaned[-1], room)
+
     def L(self, path):
         return i18n.localize(path, self.lang)
 
@@ -297,7 +306,7 @@ class Site:
             "isPartOf": {"@type": "WebSite", "name": self.cfg["name"], "url": self.url(self.L("/"))},
         }]
         desc = trim(f"{intro} {suffix}".strip(), 158) if intro else self.t("p_cat_desc", label=label, total=total, suffix=suffix, shop=self.cfg["name"])
-        return self.layout(title=self.t("p_cat_title", label=f"{label} {suffix}".strip(), total=total),
+        return self.layout(title=self.fit_title(self.t("p_cat_title", label=label, suffix=suffix), f"{label}{suffix}"),
                            desc=desc, path=path, body=body, ld=ld)
 
     def author_page(self, *, name, slug, books, page, pages, total, intro=""):
@@ -322,7 +331,7 @@ class Site:
         desc = self.t("p_author_desc", author=name, total=total, suffix=suffix, shop=self.cfg["name"])
         if intro:
             desc = trim(f"{intro} {desc}", 158)
-        return self.layout(title=self.t("p_author_title", author=name + suffix, total=total),
+        return self.layout(title=self.fit_title(self.t("p_author_h1", author=name) + suffix, name + suffix),
                            desc=desc,
                            path=path, body=body, ld=ld)
 
@@ -427,7 +436,7 @@ class Site:
                 cents = b["ship_cents"]
             else:
                 rate = rates.get(cc) or rates.get("OTHER") or rates.get("NL")
-                cents = rate[1 if b["big"] else 0] if rate else b["ship_cents"]
+                cents = rate[min(int(b["big"]), len(rate) - 1)] if rate else b["ship_cents"]
             ship_details.append({
                 "@type": "OfferShippingDetails",
                 "shippingRate": {"@type": "MonetaryAmount", "value": f"{cents / 100:.2f}", "currency": "EUR"},
@@ -492,7 +501,7 @@ class Site:
             room = 158 - len(head_txt) - len(tail) - 2
             mid = trim(mid, room) if mid and room >= 25 else ""
             desc = trim(" ".join(x for x in (head_txt, mid, tail) if x), 158)
-        return self.layout(title=trim(f"{b['title']}{by}", 70), desc=desc, path=path, body=body, ld=[product, crumbs_ld],
+        return self.layout(title=self.fit_title(f"{b['title']}{by}", b["title"]), desc=desc, path=path, body=body, ld=[product, crumbs_ld],
                            image=image_urls[0].replace(cfg["base_url"], "") if image_urls else None, og_type="product")
 
     def search_page(self):
