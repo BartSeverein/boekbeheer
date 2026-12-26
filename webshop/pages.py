@@ -18,6 +18,7 @@ def esc(value):
     return html.escape("" if value is None else str(value), quote=True)
 
 
+ERROR_PATHS = ("/404.html", "/403.html", "/500.html")   # foutpagina's: één pagina voor alle talen, niet indexeren
 KEUR_URL = "https://www.webwinkelkeur.nl/webshop/Severein_1226651"   # eigen pagina bij WebwinkelKeur (alleen in de kop gelinkt)
 
 
@@ -40,6 +41,7 @@ class Site:
         self.cfg = cfg
         self.logo = logo  # (bestandsnaam, breedte, hoogte) of None
         self.err_img = None  # foto voor de 404-pagina: (bestandsnaam, breedte, hoogte)
+        self.err_imgs = {}   # idem voor de 403- en 500-pagina: {code: (bestandsnaam, breedte, hoogte)}
         self.wwk = None   # beoordelingen WebwinkelKeur {'avg', 'amount'} (alleen Nederlands)
         self.keur = None  # keurmerk (alleen Nederlands): {"full": (naam, b, h), "icon": (naam, b, h)}
         self.css = css_name
@@ -102,7 +104,7 @@ class Site:
         ]
         if robots:
             head.append(f'<meta name="robots" content="{robots}">')
-        elif len(self.langs) > 1 and path != "/404.html":
+        elif len(self.langs) > 1 and path not in ERROR_PATHS:
             for l in self.langs:
                 head.append(f'<link rel="alternate" hreflang="{l}" href="{esc(self.url(i18n.localize(path, l)))}">')
             head.append(f'<link rel="alternate" hreflang="x-default" href="{esc(self.url(path))}">')
@@ -150,7 +152,7 @@ class Site:
         if len(self.langs) > 1:
             items = []
             for l in self.langs:
-                href = i18n.localize("/" if path == "/404.html" else path, l)
+                href = i18n.localize("/" if path in ERROR_PATHS else path, l)
                 cur = ' aria-current="true"' if l == lang else ""
                 items.append(f'<a href="{href}" hreflang="{l}" lang="{l}" title="{esc(i18n.LANG_NAME[l])}"{cur}>{i18n.LANG_LABEL[l]}</a>')
             switch = f'<nav class="lang" aria-label="{esc(self.t("p_lang"))}">{"".join(items)}</nav>'
@@ -602,4 +604,23 @@ class Site:
             parts.append(f'<section lang="{l}"><p>{flag + " " if flag else ""}{esc(i18n.t("p_404_text", l))}</p>{nav}</section>')
         body = photo + f"<h1>{esc(i18n.t('p_404_title', 'nl'))}</h1>" + "".join(parts)
         return self.layout(title=i18n.t("p_404_title", "nl"), desc=i18n.t("p_404_title", "nl"), path="/404.html", body=body,
+                           robots="noindex", show_cats=False)
+
+    def error_page(self, code, sites=None):
+        """Nette foutpagina (403 of 500) voor alle talen: per taal de uitleg, met daaronder de categorieën in die taal."""
+        sites = sites or {self.lang: self}
+        key = {403: "p_403", 500: "p_500"}[code]
+        parts = []
+        for l in i18n.LANGS:
+            if l not in self.langs:
+                continue
+            nav = sites[l].cats_nav() if l in sites and sites[l].categories else ""
+            flag = {"nl": "🇳🇱", "en": "🇬🇧", "de": "🇩🇪", "fr": "🇫🇷"}.get(l, "")
+            parts.append(f'<section lang="{l}"><p>{flag + " " if flag else ""}{esc(i18n.t(key + "_text", l))}</p>{nav}</section>')
+        photo = ""
+        if self.err_imgs.get(code):
+            n, w, h = self.err_imgs[code]
+            photo = f'<p><img class="err" src="/{n}" width="{w}" height="{h}" alt="{esc(i18n.t(key + "_alt", "nl"))}"></p>'
+        body = photo + f"<h1>{esc(i18n.t(key + '_title', 'nl'))}</h1>" + "".join(parts)
+        return self.layout(title=i18n.t(key + "_title", "nl"), desc=i18n.t(key + "_title", "nl"), path=f"/{code}.html", body=body,
                            robots="noindex", show_cats=False)

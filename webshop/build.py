@@ -816,6 +816,9 @@ HTACCESS = """\
 # Gegenereerd door build.py
 DirectoryIndex index.html
 ErrorDocument 404 /404.html
+ErrorDocument 403 /403.html
+ErrorDocument 500 /500.html
+ErrorDocument 503 /500.html
 Options -Indexes
 AddDefaultCharset UTF-8
 <FilesMatch "^\\.">
@@ -1019,10 +1022,13 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
             _im.save(_buf, "ICO", sizes=[(16, 16), (32, 32), (48, 48)])
             _write(out_dir, "favicon.ico", _buf.getvalue())
     err_img = None   # foto voor de 404-pagina
-    err_file = HERE / "assets" / "404.jpg"
-    if err_file.exists():
-        import io
-        from PIL import Image
+    err_imgs = {}    # foto's voor de foutpagina's: {404: (naam, breedte, hoogte), 403: ..., 500: ...}
+    import io
+    from PIL import Image
+    for _code in (404, 403, 500):
+        err_file = HERE / "assets" / f"{_code}.jpg"
+        if not err_file.exists():
+            continue
         with Image.open(err_file) as _im:
             _im = _im.convert("RGB")
             if _im.size[0] > 1200:
@@ -1030,9 +1036,10 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
             _buf = io.BytesIO()
             _im.save(_buf, "WEBP", quality=80, method=6)
             _data = _buf.getvalue()
-            _name = f"404.{hashlib.sha1(_data).hexdigest()[:8]}.webp"
+            _name = f"{_code}.{hashlib.sha1(_data).hexdigest()[:8]}.webp"
             _write(out_dir, _name, _data)
-            err_img = (_name, _im.size[0], _im.size[1])
+            err_imgs[_code] = (_name, _im.size[0], _im.size[1])
+    err_img = err_imgs.get(404)
     logo = None
     logo_file = HERE / "assets" / "logo.png"
     if logo_file.exists():
@@ -1170,6 +1177,7 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
             tagline = cfg["tagline"] if lang == "nl" else ((tr.get(cfg["tagline"], lang) if tr else None) or cfg["tagline"])
         site = Site(cfg, css_name, js_name, buttons, logo, lang, tagline, more_cats=sum(x['count'] for x in rest_buttons))
         site.err_img = err_img
+        site.err_imgs = err_imgs
         site.keur = keur if lang == "nl" else None
         site.wwk = _wwk_summary if lang == "nl" else None
 
@@ -1297,6 +1305,8 @@ def build_site(raw_books, out_dir, cfg=None, *, mode="full", imported_order_ids=
         sites_by_lang[lang] = site
     if "nl" in sites_by_lang:
         _write(out_dir, "404.html", sites_by_lang["nl"].not_found(sites_by_lang))
+        _write(out_dir, "403.html", sites_by_lang["nl"].error_page(403, sites_by_lang))
+        _write(out_dir, "500.html", sites_by_lang["nl"].error_page(500, sites_by_lang))
 
     # ---- productfeed voor Google Merchant Center (Nederlandse pagina's, verzending naar Nederland)
     # Eén feed per taal: feed.txt (Nederlands), feed.de.txt, feed.fr.txt, feed.en.txt, elk met de landen die bij die taal horen.
