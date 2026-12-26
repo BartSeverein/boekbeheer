@@ -171,24 +171,29 @@ class Site:
             f'<button type="button" class="sclose ghost" aria-label="{esc(self.t("p_close"))}">{icon("close")}</button></form>'
             f'<a href="{self.L("/winkelwagen/")}" id="cartlink" class="il" rel="nofollow">{icon("cart")}<span id="cartlabel">{esc(self.t("p_cart"))}</span><span id="cartn" class="cn"></span></a>{keur}</header><main>'
         )
-        wwk_link = ""
-        if self.wwk:
-            _avg = f'{self.wwk["avg"]:.1f}'.replace(".", ",")
-            wwk_link = (f'<a href="{KEUR_URL}" target="_blank" rel="noopener" class="il">{icon("info")}'
-                        f'WebwinkelKeur: {_avg} van 5 ({self.wwk["amount"]} beoordelingen)</a>')
+        wwk_widget = ""   # beoordelingswidget van WebwinkelKeur (alleen Nederlands, alleen als er beoordelingen zijn), rechts in de footer
+        if self.wwk and cfg.get("wwk_id"):
+            wwk_widget = ('<span class="wwk-w"><valued-widget layout="rating" size="small" align="right" star-color="green" theme="dark"></valued-widget></span>')
+            scripts_wwk = ('<script>_webwinkelkeur_sidebar=false;_webwinkelkeur_tooltip=false;_webwinkelkeur_mobile="none";</script>'
+                           '<script>(function(n,r){var e=document.createElement("script");e.async=!0,e.src=n+"/sidebar.js?id="+r+"&c="+c(10,r);'
+                           'var t=document.getElementsByTagName("script")[0];t.parentNode.insertBefore(e,t);'
+                           'function c(s,i){var o=Date.now(),a=s*6e4,_=(Math.sin(i)||0)*a;return Math.floor((o+_)/a)}})'
+                           f'("https://dashboard.webwinkelkeur.nl",{int(cfg["wwk_id"])});</script>')
+        else:
+            scripts_wwk = ""
         footer = (
             f'</main><footer><a href="{self.L("/voorwaarden/")}" class="il">{icon("info")}{esc(self.t("p_terms"))}</a>'
             f'<a href="{self.L("/klachten/")}" class="il">{icon("gauge_low")}{esc(self.t("p_complaints"))}</a>'
             f'<a href="{self.L("/privacy/")}" class="il">{icon("privacy")}{esc(self.t("p_privacy"))}</a>'
             + f'<a href="{self.L("/contact/")}" class="il">{icon("account_details")}{esc(self.t("p_contact"))}</a>'
-            + wwk_link
             + f'<span class="il">{icon("copyright")}2001-{cfg["year"]}, {esc(cfg["copyright_name"])}</span>'
+            + wwk_widget
             + "</footer>"
         )
         script = f'<script src="/{self.js}" defer></script>' if scripts else ""
         if "<!--CATS-->" in body:   # de beginpagina zet de categorieën tussen "Nieuw binnen" en "Over mij"
             body, cats = body.replace("<!--CATS-->", cats), ""
-        return "".join(head) + header + cats + body + footer + script + "</body></html>"
+        return "".join(head) + header + cats + body + footer + script + scripts_wwk + "</body></html>"
 
     # ---- kaartjes en paginering ----
     def card(self, b, eager=False):
