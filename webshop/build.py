@@ -721,10 +721,10 @@ def _merchant_feed(books, cfg, book_tr, cat_label, lang="nl", countries=None, re
         print(f"Feed: {len(small_main)} boeken staan niet in de feed omdat de hoofdfoto ook na vergroten (hooguit {FEED_MAX_UPSCALE:g}x) onder "
               f"{FEED_MIN_SIDE} px ligt; {small_extra} extra foto's zijn weggelaten; {pending} boeken hebben nog geen feedfoto (die gebruiken "
               f"tijdelijk de paginafoto). Google eist {FEED_MIN_SIDE}x{FEED_MIN_SIDE} vanaf 31 januari 2027.")
-        for _m, bid, title, w, h in sorted(small_main)[:60]:
+        for _m, bid, title, w, h in sorted(small_main):   # kleinste eerst; volledige lijst, zodat je hem kunt kopieren
             print(f"  boek {bid}: {w}x{h}  {title}")
-        if len(small_main) > 60:
-            print(f"  ... en nog {len(small_main) - 60} boeken")
+        if small_main:
+            print("  Alle id's voor een SQL-query (WHERE id IN (...)): " + ",".join(str(x[1]) for x in sorted(small_main)))
     return "\n".join(lines) + "\n"
 
 
@@ -820,6 +820,14 @@ ErrorDocument 403 /403.html
 ErrorDocument 500 /500.html
 ErrorDocument 503 /500.html
 Options -Indexes
+# Een map zonder pagina erin (bijvoorbeeld een oude categorie die is opgeruimd) is "niet gevonden" (404) en niet "verboden" (403)
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteCond %{REQUEST_FILENAME}/index.html !-f
+  RewriteCond %{REQUEST_FILENAME}/index.php !-f
+  RewriteRule ^ - [R=404,L]
+</IfModule>
 AddDefaultCharset UTF-8
 <FilesMatch "^\\.">
   Require all denied
