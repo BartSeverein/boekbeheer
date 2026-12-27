@@ -37,6 +37,21 @@ import bol_client
 import sync
 
 
+def _met_herhaling(functie, pogingen=3, wacht=20):
+    """Voert functie uit en probeert het opnieuw bij een deadlock in de database (twee jobs die tegelijk dezelfde boeken wijzigen,
+    of een SQL die je zelf in Supabase draait). Alles wat de sync doet is herhaalbaar: wat al is verwerkt wordt bij de volgende poging overgeslagen."""
+    import time
+    import psycopg2.errors
+    for poging in range(1, pogingen + 1):
+        try:
+            return functie()
+        except psycopg2.errors.DeadlockDetected as e:
+            if poging == pogingen:
+                raise
+            print(f"Deadlock in de database (poging {poging} van {pogingen}); over {wacht} seconden opnieuw. {str(e).splitlines()[0]}")
+            time.sleep(wacht)
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
@@ -48,10 +63,10 @@ def main():
         init_db()
         print("Database geïnitialiseerd.")
     elif command == "sync":
-        result = sync.full_sync()
+        result = _met_herhaling(sync.full_sync)
         print(f"Sync klaar: {result}")
     elif command == "pull-books":
-        n = sync.pull_books()
+        n = _met_herhaling(sync.pull_books)
         print(f"{n} boeken opgehaald.")
     elif command == "pull-orders":
         n = sync.pull_orders()
@@ -77,7 +92,7 @@ def main():
         n = sync.pull_uploaded_book_images()
         print(f"{n} boek(en) met afbeeldingen bevestigd.")
     elif command == "quick-stock-sync":
-        sync.quick_stock_sync()
+        _met_herhaling(sync.quick_stock_sync)
         print("Snelle voorraadsync klaar.")
     elif command == "test-bol-economic-operator":
         # Veilige test: doet ALLEEN de opzoeking, maakt of wijzigt niets bij Bol.
