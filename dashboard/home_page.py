@@ -953,11 +953,21 @@ def search_console_section():
     m3.metric(t('CTR'), f"{ctr * 100:.1f}%".replace(".", ","))
     m4.metric(t('Gemiddelde positie'), f"{position:.1f}".replace(".", ","))
     fig = go.Figure()
+    # De lopende dag (of het lopende uur) is bij Google nog niet af en staat dus bijna op nul: die laten we weg uit de lijnen (anders duikt de
+    # grafiek aan het eind naar nul). De as loopt wel door tot het einde van de periode, zodat de lijnen "in de lucht" eindigen.
+    # Search Console rekent in Pacific Time; bij de uurcijfers (24 uur) gaat het om het lopende uur.
+    if GSC_PERIODS[period][1]:
+        _grens = pd.Timestamp.now(tz="Europe/Amsterdam").tz_localize(None).floor("h")
+    else:
+        _grens = pd.Timestamp.now(tz="America/Los_Angeles").tz_localize(None).normalize()
+    shown = data[data["moment"] < _grens]
+    _gevuld = (shown["impressions"] > 0) | (shown["clicks"] > 0)   # en eventuele lege staart erachter
+    shown = shown.loc[:_gevuld[::-1].idxmax()] if _gevuld.any() else data
     # Zelfde blauwtinten als de andere grafieken: licht = impressies, donker = CTR (beide lijnen).
-    fig.add_scatter(x=data["moment"], y=data["impressions"], name="Impressies", mode="lines+markers",
+    fig.add_scatter(x=shown["moment"], y=shown["impressions"], name="Impressies", mode="lines+markers",
                     line=dict(color="#83C9FF", width=3),
                     hovertemplate="%{x}<br>Impressies: %{y}<extra></extra>")
-    fig.add_scatter(x=data["moment"], y=(data["ctr"] * 100).round(2), name="CTR (%)", mode="lines+markers",
+    fig.add_scatter(x=shown["moment"], y=(shown["ctr"] * 100).round(2), name="CTR (%)", mode="lines+markers",
                     line=dict(color="#0068C9", width=3), yaxis="y2",
                     hovertemplate="%{x}<br>CTR: %{y:.1f}%<extra></extra>")
     fig.update_layout(
@@ -966,6 +976,8 @@ def search_console_section():
         xaxis_title=None, legend_title_text=None, legend=dict(orientation="h", y=1.12), separators=",.",
         hovermode="x unified",
     )
+    if len(shown) < len(data):
+        fig.update_xaxes(range=[data["moment"].min(), data["moment"].max()])
     st.plotly_chart(fig, width="stretch")
     st.caption(t('Bron: Google Search Console (zoektype Web). De cijfers van de laatste uren zijn nog voorlopig en worden elk half uur ververst.'))
 
