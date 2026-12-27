@@ -173,7 +173,8 @@ class Site:
         )
         wwk_widget = ""   # beoordelingswidget van WebwinkelKeur (alleen Nederlands, alleen als er beoordelingen zijn), rechts in de footer
         if self.wwk and cfg.get("wwk_id"):
-            wwk_widget = ('<span class="wwk-w"><valued-widget layout="rating" size="small" align="right" star-color="green" theme="dark"></valued-widget></span>')
+            wwk_widget = ('<span class="wwk-w wwk-d"><valued-widget layout="rating" size="small" align="right" star-color="green" theme="dark"></valued-widget></span>'
+                          '<span class="wwk-w wwk-m"><valued-widget layout="rating" size="small" align="left" star-color="green" theme="dark"></valued-widget></span>')   # computer: rechts; mobiel: eigen regel, links
             scripts_wwk = ('<script>_webwinkelkeur_sidebar=false;_webwinkelkeur_tooltip=false;_webwinkelkeur_mobile="none";</script>'
                            '<script>(function(n,r){var e=document.createElement("script");e.async=!0,e.src=n+"/sidebar.js?id="+r+"&c="+c(10,r);'
                            'var t=document.getElementsByTagName("script")[0];t.parentNode.insertBefore(e,t);'
