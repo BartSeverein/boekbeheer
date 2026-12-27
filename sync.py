@@ -287,7 +287,18 @@ _BW_LANG_LOOKUP = {alias: code for code, names in _BW_LANG_ALIASES.items() for a
 _BW_MULTI = {"met", "multi", "multilingual", "meertalig", "mehrsprachig", "multilingue", "poly"}
 
 
+# Zo wil Boekwinkeltjes de taal ontvangen: hoofdletters, en voor Engels GB en voor Japans JP (opgave Boekwinkeltjes, 27 december 2026).
+# Een code die hier niet in staat sturen we NIET mee: het veld blijft dan zoals het bij Boekwinkeltjes staat, in plaats van op
+# "onbekend" te worden gezet. Vul deze lijst aan zodra Boekwinkeltjes de volledige lijst met toegestane codes heeft gegeven.
+_BW_SEND = {"nl": "NL", "en": "GB", "de": "DE", "fr": "FR", "es": "ES", "it": "IT", "ja": "JP"}
+
+
 def to_bw_language(raw):
+    """De taal zoals Boekwinkeltjes hem wil ontvangen (zie _BW_SEND), of None als we die niet zeker weten (dan wordt het veld niet meegestuurd)."""
+    return _BW_SEND.get(_bw_language_code(raw))
+
+
+def _bw_language_code(raw):
     """
     Zet een taalwaarde (naam, code, of een rijtje als "nl/en") om naar de tweeletterige code die Boekwinkeltjes
     accepteert. Meertalig (MET of meerdere talen): "en" als Engels erbij zit, anders de eerste herkende taal; staat er
