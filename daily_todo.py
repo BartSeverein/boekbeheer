@@ -142,6 +142,7 @@ def build_items(counts, weekday):
                 _regel = _regel.replace(f"minimaal {_basis} boeken", f"minimaal {_basis + total} boeken", 1)
                 break
         items.append(_regel)
+    items.append("Voer vandaag tenminste 10 ansichtkaarten in")
     items.extend(e["text"] for e in (counts.get("extras") or []))   # 'stokken achter de deur' uit Gebruikersbeheer
 
     n = counts.get("slow_movers")
