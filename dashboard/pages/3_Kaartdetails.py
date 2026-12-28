@@ -55,39 +55,40 @@ if not kaart:
     st.stop()
 
 st.divider()
-st.subheader(f"Kaart {gekozen}")
-foto_v, foto_a = st.columns(2)
-for kolom, naam, data in ((foto_v, "Voorkant", kaart.get("voorkant")), (foto_a, "Achterkant", kaart.get("achterkant"))):
-    with kolom:
+# Zelfde indeling als bij Kaarten in bulk, tabblad Invullen: links de twee scans onder elkaar, rechts de gegevens.
+links, rechts = st.columns([1, 1], gap="large")
+with links:
+    st.subheader(f"Kaart {gekozen}")
+    for naam, data in (("Voorkant", kaart.get("voorkant")), ("Achterkant", kaart.get("achterkant"))):
         if data:
             st.image(data, caption=naam, width="stretch")
         else:
             st.info(f"{naam}: geen scan.")
+    with st.expander("Scans vervangen"):
+        nieuw_v = st.file_uploader("Nieuwe voorkant", type=["jpg", "jpeg", "png"], key=f"kd_nv_{gekozen}")
+        nieuw_a = st.file_uploader("Nieuwe achterkant", type=["jpg", "jpeg", "png"], key=f"kd_na_{gekozen}")
 
-with st.expander("Scans vervangen"):
-    nieuw_v = st.file_uploader("Nieuwe voorkant", type=["jpg", "jpeg", "png"], key=f"kd_nv_{gekozen}")
-    nieuw_a = st.file_uploader("Nieuwe achterkant", type=["jpg", "jpeg", "png"], key=f"kd_na_{gekozen}")
+with rechts:
+    kaarten_ui.voorstel_knop(f"kd_{gekozen}", kaart.get("voorkant"), kaart.get("achterkant"))
+    velden, themas, fout = kaarten_ui.velden_formulier(f"kd_{gekozen}", kaart)
 
-kaarten_ui.voorstel_knop(f"kd_{gekozen}", kaart.get("voorkant"), kaart.get("achterkant"))
-velden, themas, fout = kaarten_ui.velden_formulier(f"kd_{gekozen}", kaart)
-
-if st.button("Wijzigingen opslaan", type="primary", key=f"kd_opslaan_{gekozen}"):
-    if fout:
-        st.error(fout)
-    else:
-        try:
-            K.wijzig_kaart(gekozen, velden, themas,
-                           K.verklein_scan(nieuw_v.getvalue()) if nieuw_v else None,
-                           K.verklein_scan(nieuw_a.getvalue()) if nieuw_a else None)
-        except Exception as exc:
-            st.error(f"Opslaan is niet gelukt: {exc}")
+    if st.button("Wijzigingen opslaan", type="primary", key=f"kd_opslaan_{gekozen}"):
+        if fout:
+            st.error(fout)
         else:
-            st.success("Opgeslagen.")
-            st.rerun()
+            try:
+                K.wijzig_kaart(gekozen, velden, themas,
+                               K.verklein_scan(nieuw_v.getvalue()) if nieuw_v else None,
+                               K.verklein_scan(nieuw_a.getvalue()) if nieuw_a else None)
+            except Exception as exc:
+                st.error(f"Opslaan is niet gelukt: {exc}")
+            else:
+                st.success("Opgeslagen.")
+                st.rerun()
 
-with st.expander("Kaart verwijderen"):
-    zeker = st.checkbox("Ja, verwijder deze kaart en haar scans voorgoed", key=f"kd_zeker_{gekozen}")
-    if st.button("Verwijderen", disabled=not zeker, key=f"kd_del_{gekozen}"):
-        K.verwijder_kaart(gekozen)
-        st.success(f"Kaart {gekozen} is verwijderd.")
-        st.rerun()
+    with st.expander("Kaart verwijderen"):
+        zeker = st.checkbox("Ja, verwijder deze kaart en haar scans voorgoed", key=f"kd_zeker_{gekozen}")
+        if st.button("Verwijderen", disabled=not zeker, key=f"kd_del_{gekozen}"):
+            K.verwijder_kaart(gekozen)
+            st.success(f"Kaart {gekozen} is verwijderd.")
+            st.rerun()
