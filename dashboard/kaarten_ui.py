@@ -21,37 +21,46 @@ def velden_formulier(prefix, kaart=None):
     titel = st.text_input("Titel", value=kaart.get("titel") or "", key=key("titel"),
                           placeholder="bijvoorbeeld: Ede, Hoogstraat")
 
-    provincies = K.get_provincies()
-    prov_opties = [""] + provincies
-    prov_start = kaart.get("provincie") if kaart.get("provincie") in provincies else ""
-    provincie = st.selectbox("Provincie", prov_opties, index=prov_opties.index(prov_start), key=key("provincie"),
-                             format_func=lambda p: p or "(kies een provincie)")
+    # Provincie en plaats staan in een eigen 'fragment': kies je een provincie, dan wordt alleen dit stukje opnieuw getekend en niet
+    # het hele formulier (met de lijst van duizenden uitgevers). Daardoor staat de plaatsenlijst meteen klaar.
+    @st.fragment
+    def _provincie_en_plaats():
+        provincies = K.get_provincies()
+        prov_opties = [""] + provincies
+        prov_start = kaart.get("provincie") if kaart.get("provincie") in provincies else ""
+        provincie = st.selectbox("Provincie", prov_opties, index=prov_opties.index(prov_start), key=key("provincie"),
+                                 format_func=lambda p: p or "(kies een provincie)")
+        if provincie:
+            plaatsen = K.get_plaatsen(provincie)
+            namen = [n for _, n in plaatsen]
+            start_naam = next((n for i, n in plaatsen if i == kaart.get("plaats_id")), None)
+            opties = [""] + namen
+            # Per provincie een eigen sleutel: wissel je van provincie, dan begint de plaatsenlijst weer leeg.
+            plaats_naam = st.selectbox("Plaats", opties, index=opties.index(start_naam) if start_naam else 0,
+                                       key=key(f"plaats_{provincie}"), accept_new_options=True,
+                                       format_func=lambda n: n or "(kies of typ een plaats)")
+            if plaats_naam and plaats_naam.strip().lower() not in {n.lower() for n in namen}:
+                st.caption(f"'{plaats_naam.strip()}' is nieuw en wordt bij het opslaan toegevoegd aan {provincie} (tenzij het een bekende schrijfwijze is).")
+        else:
+            st.selectbox("Plaats", ["(eerst een provincie kiezen)"], disabled=True, key=key("plaats_leeg"))
 
-    plaats_naam = None
-    if provincie:
-        plaatsen = K.get_plaatsen(provincie)
-        namen = [n for _, n in plaatsen]
-        start_naam = next((n for i, n in plaatsen if i == kaart.get("plaats_id")), None)
-        opties = [""] + namen
-        # Per provincie een eigen sleutel: wissel je van provincie, dan begint de plaatsenlijst weer leeg.
-        plaats_naam = st.selectbox("Plaats", opties, index=opties.index(start_naam) if start_naam else 0,
-                                   key=key(f"plaats_{provincie}"), accept_new_options=True,
-                                   format_func=lambda n: n or "(kies of typ een plaats)")
-        if plaats_naam and plaats_naam.strip().lower() not in {n.lower() for n in namen}:
-            st.caption(f"'{plaats_naam.strip()}' is nieuw en wordt bij het opslaan toegevoegd aan {provincie} (tenzij het een bekende schrijfwijze is).")
-    else:
-        st.selectbox("Plaats", ["(eerst een provincie kiezen)"], disabled=True, key=key("plaats_leeg"))
+    _provincie_en_plaats()
+    provincie = st.session_state.get(key("provincie")) or None
+    plaats_naam = st.session_state.get(key(f"plaats_{provincie}")) if provincie else None
 
     themas_alle = K.get_themas()
     themas = st.multiselect("Thema's", themas_alle, default=[t for t in kaart.get("themas", []) if t in themas_alle],
-                            key=key("themas"), help="Het eerste thema dat je kiest is het hoofdthema.")
+                            key=key("themas"), placeholder="Kies één of meer thema's", help="Het eerste thema dat je kiest is het hoofdthema.")
 
     uitgevers = K.get_uitgevers()
-    uids = [None] + [i for i, _ in uitgevers]
-    ulabels = {i: l for i, l in uitgevers}
-    ustart = kaart.get("uitgever_id") if kaart.get("uitgever_id") in ulabels else None
-    uitgever_id = st.selectbox("Uitgever", uids, index=uids.index(ustart), key=key("uitgever"),
-                               format_func=lambda i: ulabels.get(i, "(onbekend)"))
+    onbekend = "(onbekend)"
+    ulabels = [onbekend] + [l for _, l in uitgevers]   # teksten als keuzes: sneller dan duizenden ids met een omzetfunctie
+    uid_per_label = {l: i for i, l in uitgevers}
+    ustart = next((l for i, l in uitgevers if i == kaart.get("uitgever_id")), onbekend)
+    ukeuze = st.selectbox("Uitgever (kies uit de lijst)", ulabels, index=ulabels.index(ustart), key=key("uitgever_tekst"))
+    uitgever_id = uid_per_label.get(ukeuze)
+    uitgever_nieuw = st.text_input("Of vul hier een nieuwe uitgever in (laat leeg om de keuze hierboven te gebruiken; vorm: naam ; plaats)",
+                                   value="", key=key("uitgever_nieuw"), placeholder="bijvoorbeeld: Van Leer & Co ; Amsterdam")
 
     col_j, col_p = st.columns(2)
     jaar = col_j.number_input("Jaartal van uitgave", min_value=1800, max_value=2100, step=1,
@@ -82,6 +91,7 @@ def velden_formulier(prefix, kaart=None):
 
     velden = {
         "titel": titel.strip() or None, "provincie": provincie or None, "plaats_id": None, "_plaats_naam": (plaats_naam or "").strip() or None, "uitgever_id": uitgever_id,
+        "_uitgever_nieuw": uitgever_nieuw.strip() or None,
         "periode": periode or None, "jaar_uitgave": int(jaar) if jaar else None, "beschreven": beschreven, "gelopen": gelopen,
         "stempeldoordruk": stempel, "kleur": kleur, "prijs": prijs or None, "amount": int(amount),
         "locatie": None, "opmerking": opmerking.strip() or None,

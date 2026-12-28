@@ -188,12 +188,32 @@ def plaats_id_voor(provincie, naam):
 
 
 def _los_plaats_op(velden):
-    """Een getypte plaatsnaam ('_plaats_naam') wordt een plaats_id; een nieuwe plaats wordt daarbij toegevoegd."""
+    """Een getypte plaatsnaam ('_plaats_naam') wordt een plaats_id en een getypte uitgever ('_uitgever_nieuw') een uitgever_id; nieuwe worden daarbij toegevoegd."""
     velden = dict(velden)
     naam = velden.pop("_plaats_naam", None)
     if naam:
         velden["plaats_id"] = plaats_id_voor(velden.get("provincie"), naam)
+    nieuwe_uitgever = velden.pop("_uitgever_nieuw", None)   # getypt in het vrije veld: 'naam ; plaats'; wint van de keuze in de lijst
+    if nieuwe_uitgever:
+        velden["uitgever_id"] = uitgever_id_voor(nieuwe_uitgever)
     return velden
+
+
+def uitgever_id_voor(tekst):
+    """
+    Het id van een uitgever uit een getypte tekst in de vorm 'naam ; plaats' (de plaats mag ontbreken). Bestaat de uitgever nog niet
+    (hoofdletters maken niet uit), dan wordt hij toegevoegd. Geeft None bij een lege tekst.
+    """
+    naam, _, plaats = (tekst or "").partition(";")
+    naam, plaats = re.sub(r"\s+", " ", naam).strip(), re.sub(r"\s+", " ", plaats).strip()
+    if not naam:
+        return None
+    rows = _query("SELECT id FROM kaart_uitgevers WHERE lower(naam) = lower(%(n)s) AND lower(plaats) = lower(%(p)s)", {"n": naam, "p": plaats})
+    if rows:
+        return rows[0]["id"]
+    _execute("INSERT INTO kaart_uitgevers (naam, plaats) VALUES (%(n)s, %(p)s) ON CONFLICT (naam, plaats) DO NOTHING", {"n": naam, "p": plaats})
+    clear_lijsten()
+    return _query("SELECT id FROM kaart_uitgevers WHERE lower(naam) = lower(%(n)s) AND lower(plaats) = lower(%(p)s)", {"n": naam, "p": plaats})[0]["id"]
 
 
 def maak_kaart(kaartnummer, velden, themas, voorkant, achterkant, door):
