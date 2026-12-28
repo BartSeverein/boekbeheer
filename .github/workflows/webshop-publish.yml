@@ -60,10 +60,10 @@ jobs:
           WEBSHOP_SFTP_USER: ${{ secrets.WEBSHOP_SFTP_USER }}
           WEBSHOP_SFTP_PASS: ${{ secrets.WEBSHOP_SFTP_PASS }}
           WEBSHOP_SFTP_KEY: ${{ secrets.WEBSHOP_SFTP_KEY }}
-          WEBSHOP_SFTP_DEBUG: ${{ secrets.WEBSHOP_SFTP_DEBUG }}
+          WEBSHOP_SFTP_DEBUG: ${{ vars.WEBSHOP_SFTP_DEBUG }}
           WEBSHOP_SFTP_WORKERS: ${{ secrets.WEBSHOP_SFTP_WORKERS }}
           WEBSHOP_SFTP_ROOT: ${{ secrets.WEBSHOP_SFTP_ROOT }}
-          WEBSHOP_ALLOW_OVERWRITE: ${{ secrets.WEBSHOP_ALLOW_OVERWRITE }}
+          WEBSHOP_ALLOW_OVERWRITE: ${{ vars.WEBSHOP_ALLOW_OVERWRITE }}
           WEBSHOP_DATA_KEY: ${{ secrets.WEBSHOP_DATA_KEY }}
           WEBSHOP_MOLLIE_API_KEY: ${{ secrets.WEBSHOP_MOLLIE_API_KEY }}
           WEBSHOP_BASE_URL: ${{ secrets.WEBSHOP_BASE_URL }}
@@ -97,7 +97,7 @@ jobs:
           WEBSHOP_DEEPL_KEY: ${{ secrets.WEBSHOP_DEEPL_KEY }}
           WEBSHOP_DEEPL_MAX_CHARS: ${{ secrets.WEBSHOP_DEEPL_MAX_CHARS }}
           WEBSHOP_DEEPL_TOTAL_CHARS: ${{ secrets.WEBSHOP_DEEPL_TOTAL_CHARS }}
-          WEBSHOP_TRANSLATE_BOOKS: ${{ secrets.WEBSHOP_TRANSLATE_BOOKS }}
-          WEBSHOP_TRANSLATE_SHORT: ${{ secrets.WEBSHOP_TRANSLATE_SHORT }}
+          WEBSHOP_TRANSLATE_BOOKS: ${{ vars.WEBSHOP_TRANSLATE_BOOKS }}
+          WEBSHOP_TRANSLATE_SHORT: ${{ vars.WEBSHOP_TRANSLATE_SHORT }}
           TRIGGER_SOURCE: ${{ github.event.inputs.trigger_source }}
           PYTHONUNBUFFERED: "1"
