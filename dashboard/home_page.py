@@ -190,7 +190,7 @@ try:
     _n_kaart, _n_kaart_wacht = int(_kt["met_titel"]), int(_kt["zonder_titel"])
 except Exception:
     _n_kaart, _n_kaart_wacht = "–", "–"
-col_kaart.metric(t('Kaartvoorraad'), _n_kaart, help=t('Alle ansichtkaarten die te koop staan'))
+col_kaart.metric(t('Kaartvoorraad'), _n_kaart, help=t('Alle ansichtkaarten in de database die te koop staan'))
 # Bulkwachtrij: alle boeken die nog moeten worden uitgewerkt / alle kaarten zonder titel.
 try:
     _n_queued_mine, _n_queued_total = queued_counts(get_queued_books(), current_user_short_name())
