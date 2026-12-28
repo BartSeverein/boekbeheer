@@ -66,8 +66,11 @@ def lees_voorkant(jpeg, provincies, themas=(), achterkant=None):
         '- "datum": een datum of jaartal uit een poststempel of handgeschreven tekst op de achterkant, of null;\n'
         '- "beschreven": true als er een handgeschreven bericht op de achterkant staat, false als de achterkant onbeschreven is, null als je de achterkant niet hebt;\n'
         '- "gelopen": true als er een postzegel of poststempel op zit, false als niet, null als je de achterkant niet hebt;\n'
-        '- "deelstreep": true als de achterkant een deelstreep heeft (een lijn, meestal verticaal in het midden, die de ruimte voor het bericht links '
-        'scheidt van de ruimte voor het adres rechts), false als de hele achterkant één vlak zonder zo\'n scheiding is (alleen een adresruimte), '
+        '- "deelstreep": true als de achterkant verdeeld is: links vrije ruimte voor een bericht, rechts streepjes of lijnen om het adres in te vullen, '
+        'met in het midden een scheiding. Die scheiding is een lijn, maar ook verticaal gedrukte tekst (meestal de uitgever, vaak met een nummer) telt als scheiding. '
+        'Het belangrijkste kenmerk zijn de streepjes of lijnen voor het adres aan de rechterkant. '
+        'false als de achterkant niet zo verdeeld is: geen adresstreepjes aan de rechterhelft met een scheiding in het midden, '
+        'maar bijvoorbeeld een geheel blanco achterkant of alleen een adresruimte over de volle breedte; '
         'null als je de achterkant niet hebt of het niet kunt zien;\n'
         '- "overig": andere leesbare tekst, kort, of null.\n'
         "Verzin niets. Is iets niet leesbaar of er niet, gebruik dan null. Geen toelichting buiten de JSON."
