@@ -94,7 +94,8 @@ def lees_voorkant(jpeg, provincies, themas=(), achterkant=None, perioden=(), sle
     inhoud.append({"type": "text", "text": vraag})
     body = {
         "model": MODEL,
-        "max_tokens": 2000,
+        "max_tokens": 6000,
+        "thinking": {"type": "disabled"},   # anders kan het denken alle tokens opmaken en blijft het antwoord leeg
         "messages": [{"role": "user", "content": inhoud}],
     }
     try:
