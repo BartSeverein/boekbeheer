@@ -419,10 +419,28 @@ def aantal_kaarten():
 
 @st.cache_data(ttl=60, show_spinner=False)
 def kaarten_tellingen():
-    """Voor de startpagina: kaarten mét titel (de kaartvoorraad) en kaarten zonder titel (de bulkwachtrij)."""
-    return _query("""SELECT count(*) FILTER (WHERE COALESCE(btrim(titel), '') <> '') AS met_titel,
+    """Voor de startpagina: kaarten die te koop staan (titel en voorraad), en kaarten zonder titel (de bulkwachtrij)."""
+    return _query("""SELECT count(*) FILTER (WHERE COALESCE(btrim(titel), '') <> '' AND COALESCE(amount, 0) > 0) AS met_titel,
                             count(*) FILTER (WHERE COALESCE(btrim(titel), '') = '') AS zonder_titel
                      FROM kaarten""")[0]
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def kaarten_voorraad_metingen(max_maanden=60):
+    """De maandelijkse metingen (oudste eerst) als lijst van dicts: measured_on, titles, value. Lege lijst als er nog geen zijn."""
+    if not _query("SELECT to_regclass('kaarten_stock_snapshots') AS t")[0]["t"]:
+        return []
+    rows = _query("SELECT measured_on, titles, value FROM kaarten_stock_snapshots ORDER BY measured_on DESC LIMIT %(n)s",
+                  {"n": int(max_maanden)})
+    return [{"measured_on": r["measured_on"], "titles": int(r["titles"]), "value": float(r["value"] or 0)} for r in reversed(rows)]
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def kaarten_voorraad_nu():
+    """De stand van nu, geteld zoals de maandmeting."""
+    r = _query("""SELECT count(*) AS titles, COALESCE(sum(COALESCE(prijs, 0) * amount), 0) AS value FROM kaarten
+                  WHERE COALESCE(btrim(titel), '') <> '' AND COALESCE(amount, 0) > 0""")[0]
+    return {"titles": int(r["titles"]), "value": float(r["value"] or 0)}
 
 
 # ---------- Plaatsbeheer ----------

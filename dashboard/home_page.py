@@ -706,7 +706,7 @@ except Exception as error:
 
 week_left, week_right = st.columns(2)
 with week_left:
-    st.subheader(t('Verkoopvoorraad, aantallen'))
+    st.subheader(t('Boekenvoorraad, aantallen'))
     if weekly_error:
         st.info(t('De wekelijkse metingen konden nu niet worden opgevraagd ({0}).', weekly_error))
     elif not weekly_snapshots:
@@ -715,7 +715,7 @@ with week_left:
         st.plotly_chart(_weekly_stock_chart(weekly_snapshots, "bw_titles", "bol_titles", "aantal boeken"), width="stretch")
         st.caption(t('Titels met voorraad boven 0. Het donkere deel staat ook op Bol. De laatste staaf is de stand na de laatste sync, de andere zijn metingen aan het einde van iedere maand.'))
 with week_right:
-    st.subheader(t('Verkoopvoorraad, in waarde'))
+    st.subheader(t('Boekenvoorraad, in waarde'))
     if weekly_error:
         st.info(t('De wekelijkse metingen konden nu niet worden opgevraagd ({0}).', weekly_error))
     elif not weekly_snapshots:
@@ -723,6 +723,55 @@ with week_right:
     else:
         st.plotly_chart(_weekly_stock_chart(weekly_snapshots, "bw_value", "bol_value", "verkoopwaarde (€)", money=True), width="stretch")
         st.caption(t('Gebaseerd op de prijzen op Boekwinkeltjes en de webshop, van alle boeken met voorraad boven 0. Het donkere deel staat ook op Bol.'))
+
+
+# ---------- Kaartenvoorraad: één lichtblauwe staaf per maand en 'Vandaag' ----------
+
+def _kaarten_chart(metingen, key, y_title, money=False):
+    prefix = "€ " if money else ""
+    data = pd.DataFrame(metingen)
+    data["week"] = pd.to_datetime(data["measured_on"]).dt.strftime("%m-%Y")
+    if "label" in data.columns:
+        data["week"] = data["label"].where(data["label"].notna(), data["week"])
+    data[key] = data[key].astype(float).round(0)
+    fig = px.bar(data, x="week", y=key, text=[prefix + _nl_number(v) for v in data[key]],
+                 category_orders={"week": list(data["week"])}, color_discrete_sequence=["#83C9FF"])
+    fig.update_traces(textposition="outside", hovertemplate="%{x}<br>%{text}<extra></extra>")
+    fig.update_layout(xaxis_title=None, yaxis_title=y_title, showlegend=False, separators=",.")
+    top = float(data[key].max()) if len(data) else 0
+    fig.update_yaxes(tickformat=",.0f" if top >= 10000 else ".0f", tickprefix=prefix, range=[0, top * 1.15 if top else 1])
+    return fig
+
+
+try:
+    import kaarten_db as _KK
+    if _KK.tabellen_aanwezig():
+        _kaart_metingen = list(_KK.kaarten_voorraad_metingen())
+        _nu = _KK.kaarten_voorraad_nu()
+        _nu_dag = dt.datetime.now(__import__("zoneinfo").ZoneInfo("Europe/Amsterdam")).date()
+        _kaart_metingen = [r for r in _kaart_metingen if (r["measured_on"].year, r["measured_on"].month) != (_nu_dag.year, _nu_dag.month)]
+        _kaart_metingen.append({"measured_on": _nu_dag, "titles": _nu["titles"], "value": _nu["value"], "label": "Vandaag"})
+    else:
+        _kaart_metingen = None
+    _kaart_fout = None
+except Exception as error:
+    _kaart_metingen, _kaart_fout = None, type(error).__name__
+
+kaart_left, kaart_right = st.columns(2)
+with kaart_left:
+    st.subheader(t('Kaartenvoorraad, aantallen'))
+    if _kaart_fout:
+        st.info(t('De wekelijkse metingen konden nu niet worden opgevraagd ({0}).', _kaart_fout))
+    elif _kaart_metingen:
+        st.plotly_chart(_kaarten_chart(_kaart_metingen, "titles", "aantal kaarten"), width="stretch")
+        st.caption(t('Kaarten met een titel en voorraad boven 0. De laatste staaf is de stand van nu, de andere zijn metingen aan het einde van iedere maand.'))
+with kaart_right:
+    st.subheader(t('Kaartenvoorraad, in waarde'))
+    if _kaart_fout:
+        st.info(t('De wekelijkse metingen konden nu niet worden opgevraagd ({0}).', _kaart_fout))
+    elif _kaart_metingen:
+        st.plotly_chart(_kaarten_chart(_kaart_metingen, "value", "verkoopwaarde (€)", money=True), width="stretch")
+        st.caption(t('Gebaseerd op de prijzen van alle kaarten met een titel en voorraad boven 0.'))
 
 st.divider()
 
@@ -855,15 +904,21 @@ if can_see_finance:
 left2, right2 = st.columns(2)
 
 with left2:
-    st.subheader(t('Voorraad per categorie (top 20)'))
+    st.subheader(t('Boekenvoorraad per categorie'))
     if not books.empty:
-        combined_category = books.apply(
-            lambda r: f"{category_label(r['category1'])}, {category_label(r['category2'])}"
-            if pd.notna(r["category2"]) and str(r["category2"]).strip()
-            else category_label(r["category1"]),
-            axis=1,
-        )
-        cat_counts = combined_category.fillna("onbekend").value_counts().head(20).reset_index()
+        # Geteld per hoofd- en subcategorie samen, maar als label alleen de subcategorie (korter, beter leesbaar).
+        # Komt dezelfde subcategorie onder meer hoofdcategorieën voor, dan blijft bij die de volledige naam staan.
+        _has_sub = books["category2"].notna() & books["category2"].astype(str).str.strip().ne("")
+        _full = books.apply(
+            lambda r: f"{category_label(r['category1'])}, {category_label(r['category2'])}" if _has_sub[r.name]
+            else category_label(r["category1"]), axis=1).fillna("onbekend")
+        _short = books.apply(lambda r: category_label(r["category2"]) if _has_sub[r.name] else category_label(r["category1"]),
+                             axis=1).fillna("onbekend")
+        _pairs = pd.DataFrame({"full": _full, "short": _short}).drop_duplicates()
+        _dupes = set(_pairs.loc[_pairs["short"].duplicated(keep=False), "short"])
+        combined_category = pd.Series(
+            [f if sh in _dupes else sh for f, sh in zip(_full, _short)], index=books.index)
+        cat_counts = combined_category.value_counts().head(20).reset_index()
         cat_counts.columns = ["categorie", "aantal titels"]
         fig = px.bar(cat_counts, x="categorie", y="aantal titels")
         st.plotly_chart(fig, width="stretch")
