@@ -7,28 +7,64 @@ import streamlit as st
 import kaarten_db as K
 
 
-def _pas_voorstel_toe(prefix, voorkant, achterkant=None):
-    """Knopactie: leest de voorkant en zet titel, provincie en plaats als voorstel in het formulier (uitgever en overige tekst alleen als hint)."""
-    ss = st.session_state
-    melding_sleutel = f"{prefix}_voorstel_melding"
-    try:
-        import kaarten_ocr
-        themas_alle = K.get_themas()
-        res = kaarten_ocr.lees_voorkant(K.verklein_scan(voorkant), K.get_provincies(), themas_alle,
-                                        achterkant=K.verklein_scan(achterkant) if achterkant else None, perioden=K.get_perioden())
-    except Exception as exc:
-        ss[melding_sleutel] = ("fout", str(exc))
-        return
+def voorstel_ophalen(voorkant, achterkant, provincies, themas, perioden, sleutel):
+    """Alleen de vraag aan Claude (geen database, geen Streamlit), zodat dit ook op de achtergrond kan lopen. Geeft het ruwe antwoord."""
+    import kaarten_ocr
+    return kaarten_ocr.lees_voorkant(K.verklein_scan(voorkant), provincies, themas,
+                                     achterkant=K.verklein_scan(achterkant) if achterkant else None, perioden=perioden, sleutel=sleutel)
+
+
+@st.cache_resource
+def _voorstel_werkplaats():
+    """Gedeelde werkplaats voor voorstellen die alvast op de achtergrond worden opgevraagd (kaartnummer -> taak)."""
+    from concurrent.futures import ThreadPoolExecutor
+    return {"pool": ThreadPoolExecutor(max_workers=2), "taken": {}}
+
+
+def voorstel_starten(nummer, voorkant, achterkant):
+    """Start op de achtergrond het opvragen van het voorstel voor een kaart, als dat nog niet loopt of klaar is."""
+    import kaarten_ocr
+    w = _voorstel_werkplaats()
+    if nummer not in w["taken"]:
+        w["taken"][nummer] = w["pool"].submit(voorstel_ophalen, voorkant, achterkant, K.get_provincies(), K.get_themas(),
+                                              K.get_perioden(), kaarten_ocr.sleutel_ophalen())
+        while len(w["taken"]) > 30:   # oude, nooit gebruikte voorstellen opruimen
+            w["taken"].pop(next(iter(w["taken"])), None)
+
+
+def voorstel_afwachten(nummer):
+    """Het ruwe antwoord voor een kaart (wacht als het nog bezig is). Gooit de fout als de vraag mislukt is."""
+    return _voorstel_werkplaats()["taken"][nummer].result(timeout=120)
+
+
+def voorstel_vergeten(nummer):
+    _voorstel_werkplaats()["taken"].pop(nummer, None)
+
+
+def voorstel_maken(voorkant, achterkant=None, jaar_ingevuld=False):
+    """Vraagt Claude (en wacht), en geeft het voorstel als dict; zie voorstel_uit_res."""
+    import kaarten_ocr
+    res = voorstel_ophalen(voorkant, achterkant, K.get_provincies(), K.get_themas(), K.get_perioden(), kaarten_ocr.sleutel_ophalen())
+    return voorstel_uit_res(res, jaar_ingevuld)
+
+
+def voorstel_uit_res(res, jaar_ingevuld=False):
+    """
+    Zet het antwoord van Claude om in een voorstel (dict). Een sleutel die ontbreekt of None is, wordt niet voorgesteld:
+    titel, provincie, plaats, themas, uitgever, opmerking, beschreven, gelopen, periode, melding (tekst voor het blauwe vakje).
+    Doet databasezoekopdrachten (plaatsen, provincies), dus alleen in de hoofdtaak van de pagina aanroepen.
+    """
+    themas_alle = K.get_themas()
+    v, delen = {}, []
     titel = res["onderschrift"]
     plaats = res["plaats"]
     if plaats and (not titel or plaats.lower() not in titel.lower()):
         titel = f"{plaats}, {titel}" if titel else plaats   # zelfde vorm als het voorbeeld in het formulier: Ede, Hoogstraat
     if titel:
-        ss[f"{prefix}_titel"] = titel
+        v["titel"] = titel
 
     # Provincie: staat de plaats al in je lijst, dan telt die provincie; staat de naam in meer provincies, dan wint de keuze van Claude
     # als die daar bij hoort. Is de plaats nieuw, dan is de gok van Claude het voorstel.
-    delen = []
     prov = None
     if plaats:
         bekend_in = K.provincies_voor_plaats(plaats)
@@ -44,46 +80,85 @@ def _pas_voorstel_toe(prefix, voorkant, achterkant=None):
             elif prov:
                 delen.append(f"{plaats} staat nog niet in je lijst; de provincie is een voorstel.")
     if prov:
-        ss[f"{prefix}_provincie"] = prov
         bekend = {n.lower(): n for _, n in K.get_plaatsen(prov)}
-        ss[f"{prefix}_plaats_{prov}"] = bekend.get(plaats.lower(), plaats)
+        v["provincie"] = prov
+        v["plaats"] = bekend.get(plaats.lower(), plaats)
     elif plaats:
         delen.append(f"Plaats '{plaats}' gevonden, maar de provincie is niet zeker: kies die zelf.")
 
     if res["themas"]:
-        ss[f"{prefix}_themas"] = [t for t in res["themas"] if t in themas_alle]
+        v["themas"] = [t for t in res["themas"] if t in themas_alle]
         delen.append("Thema's gezien op de afbeelding: " + ", ".join(res["themas"]))
     for veld in ("beschreven", "gelopen"):
         if res[veld] is not None:
-            ss[f"{prefix}_{veld}"] = res[veld]
+            v[veld] = res[veld]
     if res["beschreven"] is not None or res["gelopen"] is not None:
         delen.append("Achterkant: " + ", ".join(
             x for x in (("beschreven" if res["beschreven"] else "onbeschreven") if res["beschreven"] is not None else "",
                         ("gelopen" if res["gelopen"] else "niet gelopen") if res["gelopen"] is not None else "") if x))
+
     # Periode (alleen een voorstel, en alleen als er nog geen jaartal is ingevuld: dan volgt de periode het jaartal).
     # Een achterkant zonder deelstreep is altijd van voor 1904; anders geldt de schatting van Claude.
-    if not ss.get(f"{prefix}_jaar"):
-        periode = res["periode"]
-        reden = res["periode_reden"]
+    if not jaar_ingevuld:
+        periode, reden = res["periode"], res["periode_reden"]
         if res["deelstreep"] is False:
             periode = next((p for p in K.get_perioden() if "1904" in p and p.lower().startswith("voor")), periode)
             reden = "geen deelstreep op de achterkant"
         if periode:
-            ss[f"{prefix}_periode_0"] = periode
+            v["periode"] = periode
             delen.append(f"Periode geschat: {periode}" + (f" ({reden})" if reden else "") + ". Dit is een schatting.")
     if res["datum"]:
         delen.append(f"Datum of poststempel op de kaart: {res['datum']} (het jaar van uitgave kan ouder zijn, dat vul ik niet in)")
     if not titel:
         delen.append("Geen tekst gevonden die als titel kan dienen.")
-    if res["uitgever"]:   # in het vrije veld 'nieuwe uitgever'; een uitgever die al bestaat (zelfde naam en plaats) wordt bij het opslaan hergebruikt
-        ss[f"{prefix}_uitgever_nieuw"] = res["uitgever"]
-        delen.append(f"Uitgever ingevuld in het vrije veld: {res['uitgever']}")
-    if res["overig"]:   # overige leesbare tekst komt in Opmerking (zonder punt aan het eind); staat er al een opmerking, dan eronder
-        tekst = res["overig"].rstrip(". ")
-        bestaand = (ss.get(f"{prefix}_opmerking") or "").strip()
-        ss[f"{prefix}_opmerking"] = tekst if not bestaand else (bestaand if tekst in bestaand else f"{bestaand}\n{tekst}")
+    if res["uitgever"]:   # in het uitgeverveld; een uitgever die al bestaat (zelfde naam en plaats) wordt bij het opslaan hergebruikt
+        v["uitgever"] = res["uitgever"]
+        delen.append(f"Uitgever ingevuld: {res['uitgever']}")
+    if res["overig"]:   # overige leesbare tekst komt in Opmerking, zonder punt aan het eind
+        v["opmerking"] = res["overig"].rstrip(". ")
         delen.append("Overige tekst ingevuld bij Opmerking.")
-    ss[melding_sleutel] = ("ok", "Voorstel ingevuld, controleer het voordat je opslaat." + ("  \n" + "  \n".join(delen) if delen else ""))
+    v["melding"] = "Voorstel van Claude ingevuld, controleer het voordat je opslaat." + ("  \n" + "  \n".join(delen) if delen else "")
+    return v
+
+
+def voorstel_als_kaart(v):
+    """Zet een voorstel om in beginwaarden voor velden_formulier(prefix, kaart): zo staan de velden meteen goed ingevuld."""
+    kaart = {}
+    for naar, van in (("titel", "titel"), ("provincie", "provincie"), ("_plaats_naam", "plaats"), ("themas", "themas"),
+                      ("_uitgever_tekst", "uitgever"), ("opmerking", "opmerking"), ("beschreven", "beschreven"),
+                      ("gelopen", "gelopen"), ("periode", "periode")):
+        if v.get(van) is not None:
+            kaart[naar] = v[van]
+    return kaart
+
+
+def _pas_voorstel_toe(prefix, voorkant, achterkant=None):
+    """Knopactie: laat Claude de kaart bekijken en zet het voorstel in de velden van het formulier."""
+    ss = st.session_state
+    melding_sleutel = f"{prefix}_voorstel_melding"
+    try:
+        v = voorstel_maken(voorkant, achterkant, bool(ss.get(f"{prefix}_jaar")))
+    except Exception as exc:
+        ss[melding_sleutel] = ("fout", str(exc))
+        return
+    if v.get("titel"):
+        ss[f"{prefix}_titel"] = v["titel"]
+    if v.get("provincie"):
+        ss[f"{prefix}_provincie"] = v["provincie"]
+        ss[f"{prefix}_plaats_{v['provincie']}"] = v["plaats"]
+    if v.get("themas"):
+        ss[f"{prefix}_themas"] = v["themas"]
+    for veld in ("beschreven", "gelopen"):
+        if v.get(veld) is not None:
+            ss[f"{prefix}_{veld}"] = v[veld]
+    if v.get("periode"):
+        ss[f"{prefix}_periode_0"] = v["periode"]
+    if v.get("uitgever"):
+        ss[f"{prefix}_uitgever_nieuw"] = v["uitgever"]
+    if v.get("opmerking"):   # staat er al een opmerking, dan komt de nieuwe tekst eronder
+        bestaand = (ss.get(f"{prefix}_opmerking") or "").strip()
+        ss[f"{prefix}_opmerking"] = v["opmerking"] if not bestaand else (bestaand if v["opmerking"] in bestaand else f"{bestaand}\n{v['opmerking']}")
+    ss[melding_sleutel] = ("ok", v["melding"])
 
 
 def voorstel_knop(prefix, voorkant, achterkant=None):
@@ -102,7 +177,7 @@ def velden_formulier(prefix, kaart=None):
     Geeft (velden, themas, fout) terug; 'fout' is None of een tekst die vertelt wat er nog mist.
     De widgets hebben sleutels met 'prefix' ervoor, zodat twee kaarten elkaar niet storen.
 
-    Snelheid: het formulier bestaat uit drie 'fragmenten'. Kies je een provincie, een uitgever of vul je een prijs in, dan wordt alleen
+    Snelheid: het formulier bestaat uit drie 'fragmenten'. Kies je een provincie of vul je een prijs in, dan wordt alleen
     dat deel opnieuw getekend en niet de hele pagina (die dan opnieuw de kaart, de scans en de lijsten zou ophalen). De waarden worden
     daarna uit st.session_state gelezen, dus ze zijn er ook bij de knop 'Opslaan'.
     """
@@ -111,8 +186,6 @@ def velden_formulier(prefix, kaart=None):
 
     def key(naam):
         return f"{prefix}_{naam}"
-
-    onbekend = "(onbekend)"
 
     # ---- deel 1: titel, provincie, plaats, thema's ----
     @st.fragment
@@ -127,7 +200,9 @@ def velden_formulier(prefix, kaart=None):
             plaatsen = K.get_plaatsen(provincie)
             namen = [n for _, n in plaatsen]
             start_naam = next((n for i, n in plaatsen if i == kaart.get("plaats_id")), None)
-            opties = [""] + namen
+            if not start_naam and kaart.get("_plaats_naam"):   # voorstel van Claude: een plaats op naam, ook een nieuwe
+                start_naam = next((n for n in namen if n.lower() == kaart["_plaats_naam"].lower()), kaart["_plaats_naam"])
+            opties = [""] + namen + ([start_naam] if start_naam and start_naam not in namen else [])
             # Per provincie een eigen sleutel: wissel je van provincie, dan begint de plaatsenlijst weer leeg.
             plaats_naam = st.selectbox("Plaats", opties, index=opties.index(start_naam) if start_naam else 0,
                                        key=key(f"plaats_{provincie}"), accept_new_options=True,
@@ -140,15 +215,12 @@ def velden_formulier(prefix, kaart=None):
         st.multiselect("Thema's", themas_alle, default=[t for t in kaart.get("themas", []) if t in themas_alle],
                        key=key("themas"), placeholder="Kies één of meer thema's", help="Het eerste thema dat je kiest is het hoofdthema.")
 
-    # ---- deel 2: uitgever (een lange lijst; staat apart zodat de rest er niet op wacht) ----
+    # ---- deel 2: uitgever (één vrij veld; een uitgever die al bestaat wordt bij het opslaan hergebruikt, een nieuwe toegevoegd) ----
     @st.fragment
     def _deel_uitgever():
-        uitgevers = K.get_uitgevers()
-        ulabels = [onbekend] + [l for _, l in uitgevers]   # teksten als keuzes: sneller dan duizenden ids met een omzetfunctie
-        ustart = next((l for i, l in uitgevers if i == kaart.get("uitgever_id")), onbekend)
-        st.selectbox("Uitgever (kies uit de lijst)", ulabels, index=ulabels.index(ustart), key=key("uitgever_tekst"))
-        st.text_input("Of vul hier een nieuwe uitgever in (laat leeg om de keuze hierboven te gebruiken; vorm: naam ; plaats)",
-                      value="", key=key("uitgever_nieuw"), placeholder="bijvoorbeeld: Van Leer & Co ; Amsterdam")
+        st.text_input("Uitgever (vorm: naam ; plaats; laat leeg als onbekend)",
+                      value=kaart.get("_uitgever_tekst") or kaart.get("uitgever_tekst") or "",
+                      key=key("uitgever_nieuw"), placeholder="bijvoorbeeld: Van Leer & Co ; Amsterdam")
 
     # ---- deel 3: jaar, periode, vinkjes, kleur, prijs, voorraad, opmerking ----
     @st.fragment
@@ -182,8 +254,6 @@ def velden_formulier(prefix, kaart=None):
     provincie = ss.get(key("provincie")) or None
     plaats_naam = ss.get(key(f"plaats_{provincie}")) if provincie else None
     themas = list(ss.get(key("themas")) or [])
-    uid_per_label = {l: i for i, l in K.get_uitgevers()}
-    uitgever_id = uid_per_label.get(ss.get(key("uitgever_tekst")))
     uitgever_nieuw = (ss.get(key("uitgever_nieuw")) or "").strip()
     jaar = ss.get(key("jaar"))
     periode = ss.get(key(f"periode_{jaar or 0}"))
@@ -195,7 +265,7 @@ def velden_formulier(prefix, kaart=None):
 
     velden = {
         "titel": titel.strip() or None, "provincie": provincie, "plaats_id": None, "_plaats_naam": (plaats_naam or "").strip() or None,
-        "uitgever_id": uitgever_id, "_uitgever_nieuw": uitgever_nieuw or None,
+        "uitgever_id": None, "_uitgever_nieuw": uitgever_nieuw or None,
         "periode": periode or None, "jaar_uitgave": int(jaar) if jaar else None,
         "beschreven": bool(ss.get(key("beschreven"), kaart.get("beschreven", True))),
         "gelopen": bool(ss.get(key("gelopen"), kaart.get("gelopen", True))),

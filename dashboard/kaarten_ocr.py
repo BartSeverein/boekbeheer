@@ -17,6 +17,11 @@ MODEL = "claude-haiku-5-5"   # het kleinste model: ruim voldoende om een ondersc
 API_URL = "https://api.anthropic.com/v1/messages"
 
 
+def sleutel_ophalen():
+    """De sleutel uit de Streamlit-instellingen (of de omgeving); None als hij ontbreekt."""
+    return _sleutel()
+
+
 def _sleutel():
     try:
         if "ANTHROPIC_API_KEY" in st.secrets:
@@ -42,12 +47,12 @@ def _lees_json(tekst):
     return None
 
 
-def lees_voorkant(jpeg, provincies, themas=(), achterkant=None, perioden=()):
+def lees_voorkant(jpeg, provincies, themas=(), achterkant=None, perioden=(), sleutel=None):
     """
     jpeg = de voorkant als JPEG-bytes (liefst al verkleind); achterkant = de achterkant op dezelfde manier, of None. Geeft een dict terug met de sleutels
     onderschrift, plaats, provincie, ambigu, themas, uitgever, datum, beschreven, gelopen, deelstreep, periode, periode_reden, overig; wat niet te lezen is, is None (themas: een lijst, mogelijk leeg). Gooit RuntimeError bij een fout die je kunt tonen.
     """
-    sleutel = _sleutel()
+    sleutel = sleutel or _sleutel()   # vanuit een achtergrondtaak is st.secrets niet bruikbaar: dan wordt de sleutel meegegeven
     if not sleutel:
         raise RuntimeError("De sleutel ANTHROPIC_API_KEY ontbreekt in de Streamlit-instellingen (Settings, Secrets).")
 
