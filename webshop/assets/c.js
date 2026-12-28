@@ -5,8 +5,8 @@
   var LANG = document.documentElement.lang || 'nl', T = I18N[LANG] || I18N.nl || {};
   var KEY = 'cart1', body = document.body;
   var D = body.dataset, EXTRA = +D.extra || 0, FREE = +D.free || 0, DEF = +D.def || 395;
-  var P = {}, RT = {};
-  try { P = JSON.parse(D.p || '{}'); RT = JSON.parse(D.rt || '{}'); } catch (e) {}
+  var P = {}, RT = {}, PC = [280, 422], KB = D.kb || '';
+  try { P = JSON.parse(D.p || '{}'); RT = JSON.parse(D.rt || '{}'); if (D.pc) PC = JSON.parse(D.pc); } catch (e) {}
 
   var ICON_DEL = '<svg class="i" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M9 3v1H4v2h1v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6h1V4h-5V3zM7 6h10v13H7zm2 2v9h2V8zm4 0v9h2V8z"/></svg>';
   function fmt(s, o) { return String(s || '').replace(/\{(\w+)\}/g, function (m, k) { return o && o[k] != null ? o[k] : m; }); }
@@ -38,16 +38,23 @@
   // Zelfde regel als in lib.php (shipping_for): tarief van het land (klein pakje, of groot als één boek groot is)
   // + toeslag per extra boek; OTHER geldt voor landen zonder eigen tarief. Gratis verzenden geldt alleen voor Nederland.
   // Kortingscode (alleen op de afrekenpagina): {code, kind: 'percent'|'shipping', pct}. Korting per prijs half omhoog afgerond, zoals in lib.php.
+  // Ansichtkaarten (item.k): één vast tarief (Nederland of buitenland), ongeacht het aantal. Boeken en kaarten samen: het hoogste van de twee.
   function totals(c, country, code) {
     country = country || 'NL';
-    var sub = 0, big = 0, n = 0, disc = 0;
+    var sub = 0, big = 0, n = 0, cn = 0, disc = 0;
     c.forEach(function (i) {
-      sub += i.p * i.q; n += i.q; if (i.g) big = 1;
+      sub += i.p * i.q;
+      if (i.k) cn += i.q; else { n += i.q; if (i.g > big) big = i.g; }
       if (code && code.kind === 'percent') disc += i.q * Math.floor((i.p * code.pct + 50) / 100);
     });
-    if (!n) return { sub: 0, ship: 0, disc: 0, total: 0 };
-    var rate = RT[country] || RT.OTHER || RT.NL || [DEF, DEF];
-    var ship = rate[big] + EXTRA * (n - 1);
+    if (!n && !cn) return { sub: 0, ship: 0, disc: 0, total: 0 };
+    var bs = 0, cs = 0;
+    if (n) {
+      var rate = RT[country] || RT.OTHER || RT.NL || [DEF, DEF];
+      bs = (rate[big] != null ? rate[big] : rate[rate.length - 1]) + EXTRA * (n - 1);
+    }
+    if (cn) cs = country === 'NL' ? PC[0] : (PC[1] != null ? PC[1] : PC[0]);
+    var ship = Math.max(bs, cs);
     if (FREE && sub >= FREE && country === 'NL') ship = 0;
     if (code && code.kind === 'shipping') ship = 0;
     return { sub: sub, ship: ship, disc: disc, total: sub - disc + ship };
@@ -132,8 +139,12 @@
   var cartEl = $('cart');
   if (cartEl) {
     var bookHref = function (u) {
+      if (KB && typeof u === 'string' && u.indexOf(KB + '/kaart/') === 0 && /^[\w\/:.\-]+$/.test(u)) return u;   // ansichtkaart op kaarten.severein.nl
       var m = /^\/boek\/([a-z0-9-]+)\/$/.exec(u || '');
       return m ? (P.book || '/boek/') + m[1] + '/' : (P.home || '/');
+    };
+    var okImg = function (src) {
+      return typeof src === 'string' && (/^\/[\w\/.\-]+$/.test(src) || (KB && src.indexOf(KB + '/i/') === 0 && /^[\w\/:.\-]+$/.test(src)));
     };
     var drawCart = function () {
       var c = load(); cartEl.textContent = '';
@@ -143,7 +154,7 @@
         var rm = h('button', { type: 'button', class: 'ghost', title: T.remove, 'aria-label': T.remove });
         rm.innerHTML = ICON_DEL;  // vaste, eigen SVG (mdi trash-can-outline); geen gegevens van buiten
         rm.addEventListener('click', function () { save(load().filter(function (x) { return x.id !== i.id; })); drawCart(); });
-        var thumb = i.i && /^\/[\w\/.\-]+$/.test(i.i) ? h('img', { src: i.i, alt: '', height: 48, width: Math.round(48 * (i.r || 0.7)), loading: 'lazy' }) : null;
+        var thumb = i.i && okImg(i.i) ? h('img', { src: i.i, alt: '', height: 48, width: Math.round(48 * (i.r || 0.7)), loading: 'lazy' }) : null;
         var link = h('a', { href: bookHref(i.u), text: i.t });
         tb.appendChild(h('tr', {}, h('td', {}, thumb ? h('div', { class: 'ci' }, h('a', { href: bookHref(i.u), tabindex: -1, 'aria-hidden': 'true' }, thumb), link) : link),
           h('td', { class: 'n', text: eur(i.p) + (i.q > 1 ? ' × ' + i.q : '') }), h('td', {}, rm)));
@@ -157,6 +168,26 @@
       cartEl.appendChild(h('a', { class: 'btn', href: P.checkout || '/afrekenen/', text: T.checkout }));
     };
     drawCart();
+    // Kaarten van kaarten.severein.nl: ?kaarten=260112_01,260112_02 -> prijs en voorraad bij de server opvragen en in de winkelwagen zetten.
+    var imp = (new URLSearchParams(location.search).get('kaarten') || '').trim();
+    if (imp) {
+      fetch('/kaart.php?n=' + encodeURIComponent(imp)).then(function (r) { return r.json(); }).then(function (r) {
+        if (r && r.ok) {
+          var c = load();
+          r.items.forEach(function (k) {
+            if (c.some(function (x) { return x.id === k.id; })) return;
+            c.push({ id: k.id, t: k.title, p: k.price_cents, s: k.ship_cents, g: 0, k: 1, u: KB ? KB + '/kaart/' + k.n + '/' : '', m: k.max, q: 1, i: k.img || '', r: 1.5 });
+          });
+          save(c);
+          if (r.missing && r.missing.length) {
+            var note = h('p', { class: 'small', text: (T.card_gone || 'Niet meer beschikbaar:') + ' ' + r.missing.join(', ') });
+            cartEl.parentNode.insertBefore(note, cartEl);
+          }
+        }
+        try { history.replaceState(null, '', location.pathname); } catch (e) {}
+        drawCart();
+      }).catch(function () { drawCart(); });
+    }
   }
 
   // --- Afrekenen ---
