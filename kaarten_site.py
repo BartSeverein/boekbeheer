@@ -29,6 +29,7 @@ import tempfile
 import unicodedata
 from collections import defaultdict
 from pathlib import Path
+from urllib.parse import quote
 
 GROEN = "#6fc16f"
 GROEN_DONKER = "#2f7d32"
@@ -60,6 +61,7 @@ h1{font-size:1.7rem;margin:.2rem 0 .8rem}
 .card .m{font-size:.85rem;color:#556}
 .card .p{margin-top:auto;font-weight:700;color:%(donker)s}
 .tags a{display:inline-block;margin:.15rem .3rem .15rem 0;padding:.15rem .6rem;border-radius:99px;background:#e2f1e2;text-decoration:none;font-size:.9rem}
+.xsell{margin:1.2rem 0;padding:.2rem 1rem;background:#fff;border-left:4px solid %(groen)s;border-radius:4px}
 .btn{display:inline-block;background:%(groen)s;color:#fff;border:0;border-radius:6px;padding:.65rem 1.1rem;font-size:1rem;font-weight:600;cursor:pointer;text-decoration:none}
 .btn.licht{background:#e2f1e2;color:%(donker)s}
 .detail{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:1.5rem}
@@ -146,8 +148,9 @@ def esc(x):
 
 
 def slug(tekst):
-    s = unicodedata.normalize("NFKD", (tekst or "").replace("–", "-").replace("—", "-")).encode("ascii", "ignore").decode().lower()
-    return re.sub(r"[^a-z0-9]+", "-", s).strip("-") or "x"
+    """Zelfde functie als de boekenshop gebruikt voor de link naar een plaats (webshop/common.py)."""
+    from webshop.common import kaarten_slug
+    return kaarten_slug(tekst)
 
 
 def euro(x):
@@ -198,6 +201,47 @@ def lees_kaarten(conn):
         k["img_vt"] = kaart_thumb_rel(k["kaartnummer"], k["hv"])   # zelfde naam als in de catalogus van de boekenshop
         k["img_a"] = f"i/{k['kaartnummer']}-a-{k['ha'][:8]}.webp"
     return kaarten, perioden, provincies
+
+
+def boeken_per_plaats(conn):
+    """Aantal boeken in de boekenshop per plaats (categorie 3, kommagescheiden), genormaliseerd: {'alkmaar': 3}. Leeg bij een fout."""
+    from webshop.common import norm
+    tel = {}
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT category3 FROM books
+                WHERE COALESCE(amount, 0) > 0 AND COALESCE(pending_create, FALSE) = FALSE AND COALESCE(queued, FALSE) = FALSE
+                  AND price IS NOT NULL AND price > 0 AND COALESCE(title, '') <> '' AND COALESCE(btrim(category3), '') <> ''
+                """
+            )
+            for r in cur.fetchall():
+                for naam in {norm(x) for x in (r["category3"] or "").split(",")}:
+                    if naam:
+                        tel[naam] = tel.get(naam, 0) + 1
+    except Exception as exc:
+        conn.rollback()
+        print(f"Boeken per plaats overgeslagen: {exc}")
+    return tel
+
+
+def kruisverkoop(plaats, cfg):
+    """Verwijzing naar boeken over dezelfde plaats in de boekenshop (alleen als die er zijn)."""
+    if not plaats:
+        return ""
+    from webshop.common import norm
+    n = (cfg.get("boeken_plaats") or {}).get(norm(plaats), 0)
+    if n < 1:
+        return ""
+    url = f"{BOEKENSHOP}/zoeken/?plaats={quote(plaats)}"
+    if n == 1:
+        tekst = (f"Misschien ben je ook geïnteresseerd in een boek over {esc(plaats)}. "
+                 f'Klik <a href="{esc(url)}">hier</a> om hem te bekijken in het boekendeel van mijn webshop!')
+    else:
+        tekst = (f"Misschien ben je ook geïnteresseerd in boeken over {esc(plaats)}. "
+                 f'Klik <a href="{esc(url)}">hier</a> om ze alle {n} te bekijken in het boekendeel van mijn webshop!')
+    return f'<div class="xsell"><p>{tekst}</p></div>'
 
 
 def maak_afbeeldingen(conn, kaarten, dist, aanwezig, log=print):
@@ -267,9 +311,9 @@ def kaartje(k):
             f'<span class="m">{esc(meta)}</span><span class="p">{euro(k["prijs"])}</span></div></li>')
 
 
-def lijstpagina(titel, intro, kaarten, pad, cfg):
+def lijstpagina(titel, intro, kaarten, pad, cfg, plaats=None):
     raster = "\n".join(kaartje(k) for k in kaarten)
-    body = (f"<h1>{esc(titel)}</h1>\n<p class=\"intro\">{esc(intro)}</p>\n<ul class=\"grid\">\n{raster}\n</ul>\n"
+    body = (f"<h1>{esc(titel)}</h1>\n<p class=\"intro\">{esc(intro)}</p>\n{kruisverkoop(plaats, cfg)}\n<ul class=\"grid\">\n{raster}\n</ul>\n"
             f"<p><a href=\"/\">&larr; Alle kaarten</a></p>")
     return pagina(f"{titel} | Oude ansichtkaarten", intro, pad, body, cfg)
 
@@ -319,6 +363,7 @@ def detailpagina(k, alle, cfg):
 <table>{''.join(rijen)}</table>
 <div class="tags">{themas}</div>
 {opm}
+{kruisverkoop(k["plaats"], cfg)}
 </div></div>
 {meer}"""
     beschrijving = (f"{k['titel']}: oude ansichtkaart" + (f" uit {k['plaats']}" if k["plaats"] else "")
@@ -379,7 +424,7 @@ def bouw(kaarten, perioden, provincies, dist, cfg):
         schrijf(f"kaart/{k['kaartnummer']}/index.html", detailpagina(k, kaarten, cfg))
         urls.append(f"/kaart/{k['kaartnummer']}/")
 
-    def groepeer(waarden_van, soort, titel_van, intro_van):
+    def groepeer(waarden_van, soort, titel_van, intro_van, met_plaats=False):
         groepen = defaultdict(list)
         for k in kaarten:
             for w in waarden_van(k):
@@ -387,13 +432,13 @@ def bouw(kaarten, perioden, provincies, dist, cfg):
                     groepen[w].append(k)
         for w, lijst in groepen.items():
             pad = f"{soort}/{slug(w)}/"
-            schrijf(pad + "index.html", lijstpagina(titel_van(w), intro_van(w, len(lijst)), lijst, "/" + pad, cfg))
+            schrijf(pad + "index.html", lijstpagina(titel_van(w), intro_van(w, len(lijst)), lijst, "/" + pad, cfg, plaats=w if met_plaats else None))
             urls.append("/" + pad)
 
     groepeer(lambda k: [k["provincie"]], "provincie", lambda w: f"Oude ansichtkaarten uit {w}",
              lambda w, n: f"{n} oude ansichtkaarten uit de provincie {w}, met voor- en achterkant.")
     groepeer(lambda k: [k["plaats"]], "plaats", lambda w: f"Oude ansichtkaarten van {w}",
-             lambda w, n: f"{n} oude ansichtkaarten van {w}, met voor- en achterkant.")
+             lambda w, n: f"{n} oude ansichtkaarten van {w}, met voor- en achterkant.", met_plaats=True)
     groepeer(lambda k: k["themas"], "thema", lambda w: f"Oude ansichtkaarten: {w}",
              lambda w, n: f"{n} oude ansichtkaarten met het thema {w}, met voor- en achterkant.")
     groepeer(lambda k: [k["periode"]], "periode", lambda w: f"Oude ansichtkaarten uit de periode {w}",
@@ -448,6 +493,7 @@ def main(argv):
         if not kaarten:
             print("Geen kaarten om te publiceren: gestopt, zodat de huidige site niet leeg wordt gemaakt.")
             return 3
+        cfg["boeken_plaats"] = boeken_per_plaats(conn)
         behouden = maak_afbeeldingen(conn, kaarten, dist, aanwezig, log=print)
     finally:
         conn.close()
