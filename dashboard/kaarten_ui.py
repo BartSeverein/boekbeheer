@@ -7,6 +7,80 @@ import streamlit as st
 import kaarten_db as K
 
 
+def _pas_voorstel_toe(prefix, voorkant, achterkant=None):
+    """Knopactie: leest de voorkant en zet titel, provincie en plaats als voorstel in het formulier (uitgever en overige tekst alleen als hint)."""
+    ss = st.session_state
+    melding_sleutel = f"{prefix}_voorstel_melding"
+    try:
+        import kaarten_ocr
+        themas_alle = K.get_themas()
+        res = kaarten_ocr.lees_voorkant(K.verklein_scan(voorkant), K.get_provincies(), themas_alle,
+                                        achterkant=K.verklein_scan(achterkant) if achterkant else None)
+    except Exception as exc:
+        ss[melding_sleutel] = ("fout", str(exc))
+        return
+    titel = res["onderschrift"]
+    plaats = res["plaats"]
+    if plaats and (not titel or plaats.lower() not in titel.lower()):
+        titel = f"{plaats}, {titel}" if titel else plaats   # zelfde vorm als het voorbeeld in het formulier: Ede, Hoogstraat
+    if titel:
+        ss[f"{prefix}_titel"] = titel
+
+    # Provincie: staat de plaats al in je lijst, dan telt die provincie; staat de naam in meer provincies, dan wint de keuze van Claude
+    # als die daar bij hoort. Is de plaats nieuw, dan is de gok van Claude het voorstel.
+    delen = []
+    prov = None
+    if plaats:
+        bekend_in = K.provincies_voor_plaats(plaats)
+        if len(bekend_in) == 1:
+            prov = bekend_in[0]
+        elif len(bekend_in) > 1:
+            prov = res["provincie"] if res["provincie"] in bekend_in else None
+            delen.append(f"Er zijn meer plaatsen met de naam {plaats} ({', '.join(bekend_in)}): controleer de provincie.")
+        else:
+            prov = res["provincie"]
+            if res["ambigu"]:
+                delen.append(f"Er zijn meer plaatsen met de naam {plaats}: controleer de provincie.")
+            elif prov:
+                delen.append(f"{plaats} staat nog niet in je lijst; de provincie is een voorstel.")
+    if prov:
+        ss[f"{prefix}_provincie"] = prov
+        bekend = {n.lower(): n for _, n in K.get_plaatsen(prov)}
+        ss[f"{prefix}_plaats_{prov}"] = bekend.get(plaats.lower(), plaats)
+    elif plaats:
+        delen.append(f"Plaats '{plaats}' gevonden, maar de provincie is niet zeker: kies die zelf.")
+
+    if res["themas"]:
+        ss[f"{prefix}_themas"] = [t for t in res["themas"] if t in themas_alle]
+        delen.append("Thema's gezien op de afbeelding: " + ", ".join(res["themas"]))
+    for veld in ("beschreven", "gelopen"):
+        if res[veld] is not None:
+            ss[f"{prefix}_{veld}"] = res[veld]
+    if res["beschreven"] is not None or res["gelopen"] is not None:
+        delen.append("Achterkant: " + ", ".join(
+            x for x in (("beschreven" if res["beschreven"] else "onbeschreven") if res["beschreven"] is not None else "",
+                        ("gelopen" if res["gelopen"] else "niet gelopen") if res["gelopen"] is not None else "") if x))
+    if res["datum"]:
+        delen.append(f"Datum of poststempel op de kaart: {res['datum']} (het jaar van uitgave kan ouder zijn, dat vul ik niet in)")
+    if not titel:
+        delen.append("Geen tekst gevonden die als titel kan dienen.")
+    if res["uitgever"]:
+        delen.append(f"Uitgever op de kaart: {res['uitgever']}")
+    if res["overig"]:
+        delen.append(f"Overige tekst: {res['overig']}")
+    ss[melding_sleutel] = ("ok", "Voorstel ingevuld, controleer het voordat je opslaat." + ("  \n" + "  \n".join(delen) if delen else ""))
+
+
+def voorstel_knop(prefix, voorkant, achterkant=None):
+    """Knop 'Titel en plaats voorstellen' boven het formulier. 'voorkant' (en eventueel 'achterkant') zijn de bytes van de scans; None als die er nog niet zijn."""
+    st.button("✨ Voorstel van Claude", key=f"{prefix}_voorstel_knop", disabled=not voorkant,
+              on_click=_pas_voorstel_toe, args=(prefix, voorkant, achterkant),
+              help="Claude leest de tekst op de voor- en achterkant en kijkt naar de afbeelding; titel, plaats, provincie en thema's worden als voorstel ingevuld.")
+    melding = st.session_state.pop(f"{prefix}_voorstel_melding", None)
+    if melding:
+        (st.error if melding[0] == "fout" else st.info)(melding[1])
+
+
 def velden_formulier(prefix, kaart=None):
     """
     Tekent de velden van een kaart. 'kaart' is None (nieuwe kaart) of de rij uit get_kaart().

@@ -1,0 +1,103 @@
+"""
+kaarten_ocr.py — Leest de gedrukte tekst op de voorkant van een ansichtkaart (onderschrift, plaats) met Claude en geeft een voorstel terug.
+
+Het resultaat is alleen een voorstel: het formulier vult het in, jij controleert het voordat je opslaat.
+De sleutel staat in de Streamlit-instellingen als ANTHROPIC_API_KEY (nooit in de code of in een chat).
+"""
+
+import base64
+import json
+import os
+import re
+
+import requests
+import streamlit as st
+
+MODEL = "claude-haiku-5-5"   # het kleinste model: ruim voldoende om een onderschrift te lezen en het goedkoopst
+API_URL = "https://api.anthropic.com/v1/messages"
+
+
+def _sleutel():
+    try:
+        if "ANTHROPIC_API_KEY" in st.secrets:
+            return st.secrets["ANTHROPIC_API_KEY"]
+    except Exception:
+        pass
+    return os.environ.get("ANTHROPIC_API_KEY")
+
+
+def lees_voorkant(jpeg, provincies, themas=(), achterkant=None):
+    """
+    jpeg = de voorkant als JPEG-bytes (liefst al verkleind); achterkant = de achterkant op dezelfde manier, of None. Geeft een dict terug met de sleutels
+    onderschrift, plaats, provincie, ambigu, themas, uitgever, datum, beschreven, gelopen, overig; wat niet te lezen is, is None (themas: een lijst, mogelijk leeg). Gooit RuntimeError bij een fout die je kunt tonen.
+    """
+    sleutel = _sleutel()
+    if not sleutel:
+        raise RuntimeError("De sleutel ANTHROPIC_API_KEY ontbreekt in de Streamlit-instellingen (Settings, Secrets).")
+
+    vraag = (
+        "Dit is een oude Nederlandse ansichtkaart: eerst de voorkant, daarna (als die er is) de achterkant. Lees de gedrukte tekst (onderschrift, plaatsnaam, uitgever) en kijk naar de afbeelding. "
+        "Antwoord uitsluitend met JSON met precies deze sleutels:\n"
+        '- "onderschrift": de gedrukte beschrijving van de afbeelding, in gewone hoofdletters en kleine letters (niet in kapitalen), '
+        "zonder plaatsnaam als die los staat, zonder uitgever en zonder kaartnummer;\n"
+        '- "plaats": de plaatsnaam zoals die op de kaart staat, in gewone hoofdletters en kleine letters;\n'
+        f'- "provincie": de provincie waar die plaats volgens jou het meest waarschijnlijk ligt, een van {json.dumps(provincies, ensure_ascii=False)}; '
+        "ook als er meer plaatsen met die naam zijn geef je de meest waarschijnlijke (rekening houdend met straatnamen, kerken, enzovoort); is er geen plaats, dan null;\n"
+        '- "ambigu": true als er in Nederland meerdere plaatsen met die naam zijn, anders false;\n'
+        f'- "themas": een lijst met hoogstens drie thema\'s uit {json.dumps(list(themas), ensure_ascii=False)} die duidelijk op de afbeelding te zien zijn '
+        "(bijvoorbeeld een bus, trein, molen, kerk, schip of klederdracht); kies alleen wat je werkelijk ziet, anders een lege lijst;\n"
+        '- "uitgever": de gedrukte uitgever (op de voor- of achterkant) of null;\n'
+        '- "datum": een datum of jaartal uit een poststempel of handgeschreven tekst op de achterkant, of null;\n'
+        '- "beschreven": true als er een handgeschreven bericht op de achterkant staat, false als de achterkant onbeschreven is, null als je de achterkant niet hebt;\n'
+        '- "gelopen": true als er een postzegel of poststempel op zit, false als niet, null als je de achterkant niet hebt;\n'
+        '- "overig": andere leesbare tekst, kort, of null.\n'
+        "Verzin niets. Is iets niet leesbaar of er niet, gebruik dan null. Geen toelichting buiten de JSON."
+    )
+    def plaatje(data):
+        return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(data).decode("ascii")}}
+
+    inhoud = [{"type": "text", "text": "Voorkant:"}, plaatje(jpeg)]
+    if achterkant:
+        inhoud += [{"type": "text", "text": "Achterkant:"}, plaatje(achterkant)]
+    inhoud.append({"type": "text", "text": vraag})
+    body = {
+        "model": MODEL,
+        "max_tokens": 700,
+        "messages": [{"role": "user", "content": inhoud}],
+    }
+    try:
+        r = requests.post(API_URL, json=body, timeout=60,
+                          headers={"x-api-key": sleutel, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+    except requests.RequestException as exc:
+        raise RuntimeError(f"Geen verbinding met Claude: {exc}") from exc
+    if r.status_code != 200:
+        try:
+            detail = r.json().get("error", {}).get("message", r.text[:200])
+        except Exception:
+            detail = r.text[:200]
+        raise RuntimeError(f"Claude gaf een fout ({r.status_code}): {detail}")
+
+    tekst = "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
+    m = re.search(r"\{.*\}", tekst, re.S)
+    if not m:
+        raise RuntimeError("Het antwoord van Claude was niet te lezen.")
+    try:
+        data = json.loads(m.group(0))
+    except ValueError as exc:
+        raise RuntimeError("Het antwoord van Claude was niet te lezen.") from exc
+
+    def schoon(v):
+        v = re.sub(r"\s+", " ", v).strip() if isinstance(v, str) else None
+        return v or None
+
+    resultaat = {k: schoon(data.get(k)) for k in ("onderschrift", "plaats", "provincie", "uitgever", "datum", "overig")}
+    resultaat["ambigu"] = bool(data.get("ambigu"))
+    for k in ("beschreven", "gelopen"):
+        resultaat[k] = data.get(k) if isinstance(data.get(k), bool) and achterkant else None
+    gevraagd = {t.lower(): t for t in themas}
+    gezien = data.get("themas") if isinstance(data.get("themas"), list) else []
+    resultaat["themas"] = [gevraagd[t.lower()] for t in gezien if isinstance(t, str) and t.lower() in gevraagd][:3]
+    if resultaat["plaats"] and resultaat["plaats"].isupper():
+        resultaat["plaats"] = resultaat["plaats"].title()   # FRANEKER -> Franeker
+    resultaat["provincie"] = next((p for p in provincies if resultaat["provincie"] and p.lower() == resultaat["provincie"].lower()), None)
+    return resultaat
