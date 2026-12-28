@@ -723,8 +723,6 @@ def _merchant_feed(books, cfg, book_tr, cat_label, lang="nl", countries=None, re
               f"tijdelijk de paginafoto). Google eist {FEED_MIN_SIDE}x{FEED_MIN_SIDE} vanaf 31 januari 2027.")
         for _m, bid, title, w, h in sorted(small_main):   # kleinste eerst; volledige lijst, zodat je hem kunt kopieren
             print(f"  boek {bid}: {w}x{h}  {title}")
-        if small_main:
-            print("  Alle id's voor een SQL-query (WHERE id IN (...)): " + ",".join(str(x[1]) for x in sorted(small_main)))
     return "\n".join(lines) + "\n"
 
 
