@@ -823,6 +823,9 @@ Options -Indexes
 # Een map zonder pagina erin (bijvoorbeeld een oude categorie die is opgeruimd) is "niet gevonden" (404) en niet "verboden" (403)
 <IfModule mod_rewrite.c>
   RewriteEngine On
+  # Het oude adres boeken.severein.nl (en www.) gaat met behoud van pad en zoekopdracht naar severein.nl
+  RewriteCond %{HTTP_HOST} ^(boeken|www)\\.severein\\.nl$ [NC]
+  RewriteRule ^(.*)$ https://severein.nl/$1 [R=301,L]
   RewriteCond %{REQUEST_FILENAME} -d
   RewriteCond %{REQUEST_FILENAME}/index.html !-f
   RewriteCond %{REQUEST_FILENAME}/index.php !-f
