@@ -203,6 +203,39 @@ def lees_kaarten(conn):
     return kaarten, perioden, provincies
 
 
+def opruimen_nulvoorraad(conn, uitvoeren, dagen=21, log=print):
+    """
+    Kaarten die al ruim `dagen` dagen voorraad 0 hebben (bestelproces en eventueel retour zijn dan voorbij) worden
+    helemaal verwijderd, met scans en thema's. Dat is definitief. Zonder kolom nul_sinds (zie kaarten_opruimen.sql)
+    gebeurt er niets. Kaarten zonder titel (nog in de wachtrij) worden nooit aangeraakt.
+    """
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT kaartnummer, btrim(titel) FROM kaarten
+                   WHERE COALESCE(amount, 0) = 0 AND nul_sinds IS NOT NULL
+                     AND nul_sinds < now() - make_interval(days => %(d)s)
+                     AND COALESCE(btrim(titel), '') <> ''
+                   ORDER BY kaartnummer""", {"d": dagen})
+            rijen = cur.fetchall()
+    except Exception as error:
+        conn.rollback()
+        log(f"Opruimen overgeslagen ({type(error).__name__}): draai eerst kaarten_opruimen.sql.")
+        return 0
+    if not rijen:
+        log(f"Opruimen: geen kaarten met voorraad 0 sinds meer dan {dagen} dagen.")
+        return 0
+    nummers = [r[0] for r in rijen]
+    for nr, titel in rijen:
+        log(f"{'Verwijderd' if uitvoeren else 'Zou verwijderen'}: kaart {nr} ({titel})")
+    if uitvoeren:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM kaart_thema_koppeling WHERE kaartnummer = ANY(%(n)s)", {"n": nummers})
+            cur.execute("DELETE FROM kaarten WHERE kaartnummer = ANY(%(n)s)", {"n": nummers})
+        conn.commit()
+    return len(nummers)
+
+
 def boeken_per_plaats(conn):
     """Aantal boeken in de boekenshop per plaats (categorie 3, kommagescheiden), genormaliseerd: {'alkmaar': 3}. Leeg bij een fout."""
     from webshop.common import norm
@@ -488,6 +521,7 @@ def main(argv):
     dist = Path(tempfile.mkdtemp(prefix="kaarten_dist_"))
     conn = get_connection()
     try:
+        opruimen_nulvoorraad(conn, execute)
         kaarten, perioden, provincies = lees_kaarten(conn)
         print(f"{len(kaarten)} kaarten staan te koop (titel, prijs, voorraad en beide scans).")
         if not kaarten:
