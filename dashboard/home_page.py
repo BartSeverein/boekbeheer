@@ -750,6 +750,14 @@ try:
         _nu = _KK.kaarten_voorraad_nu()
         _nu_dag = dt.datetime.now(__import__("zoneinfo").ZoneInfo("Europe/Amsterdam")).date()
         _kaart_metingen = [r for r in _kaart_metingen if (r["measured_on"].year, r["measured_on"].month) != (_nu_dag.year, _nu_dag.month)]
+        # Vanaf december 2025 (net als de boekenvoorraad) elke maand zonder meting als 0 tonen, zodat het een staafdiagram blijft
+        _heeft = {(r["measured_on"].year, r["measured_on"].month) for r in _kaart_metingen}
+        _jr, _mnd = 2025, 12
+        while (_jr, _mnd) < (_nu_dag.year, _nu_dag.month):
+            if (_jr, _mnd) not in _heeft:
+                _kaart_metingen.append({"measured_on": dt.date(_jr, _mnd, 1), "titles": 0, "value": 0})
+            _jr, _mnd = (_jr + 1, 1) if _mnd == 12 else (_jr, _mnd + 1)
+        _kaart_metingen.sort(key=lambda r: (r["measured_on"].year, r["measured_on"].month))
         _kaart_metingen.append({"measured_on": _nu_dag, "titles": _nu["titles"], "value": _nu["value"], "label": "Vandaag"})
     else:
         _kaart_metingen = None
