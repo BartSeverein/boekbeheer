@@ -35,7 +35,7 @@ EN.update({
     'In voorraad': 'In stock',
     'Boekvoorraad': 'Book stock',
     'Kaartvoorraad': 'Postcard stock',
-    'Alle ansichtkaarten met een titel': 'All postcards with a title',
+    'Alle ansichtkaarten die te koop staan': 'All postcards for sale',
     'Bulkwachtrij (boek/kaart)': 'Bulk queue (book/card)',
     'Boektitels totaal': 'Total book titles',
     'Bulkwachtrij (ik/alles)': 'Bulk queue (mine/all)',
