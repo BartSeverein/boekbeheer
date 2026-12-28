@@ -31,7 +31,7 @@ tab_upload, tab_invullen = st.tabs(["1. Scans uploaden", "2. Invullen"])
 # ---------------- 1. Scans uploaden ----------------
 with tab_upload:
     st.caption(
-        "Kies hier de scans van een aantal kaarten tegelijk (voorkant én achterkant; de bestandsnaam eindigt op v of a). "
+        "Kies hier de scans van een aantal kaarten tegelijk (voorkant én achterkant; de bestandsnaam eindigt op v of a, of is een doorlopend volgnummer: oneven = voorkant, even = achterkant). "
         "Ze worden verkleind (langste zijde 1600 pixels) en opgeslagen. Verklein grote originele scans liever eerst met "
         "kaarten_verkleinen.py, dan gaat het uploaden veel sneller. Houd het bij een paar tientallen kaarten per keer als de scans groot zijn."
     )
@@ -42,9 +42,13 @@ with tab_upload:
     bestanden = st.file_uploader("Scans", type=["jpg", "jpeg", "png"], accept_multiple_files=True, key=f"kb_upload_{n}")
 
     if bestanden:
-        paren, vreemd = {}, []
+        paren, vreemd, omgezet = {}, [], []
         for f in bestanden:
             nummer, kant = K.kaartnummer_uit_bestandsnaam(f.name)
+            if not nummer:   # geen v of a achter de naam: gewoon doorgenummerd, oneven = voorkant en even = achterkant
+                nummer, kant = K.kaartnummer_uit_volgnummer(f.name)
+                if nummer:
+                    omgezet.append((f.name, nummer, kant))
             if not nummer:
                 vreemd.append(f.name)
                 continue
@@ -55,6 +59,10 @@ with tab_upload:
         nieuw = [nr for nr in sorted(compleet) if nr not in bestaand]
 
         st.markdown(f"**{len(nieuw)}** kaarten klaar om op te slaan · {len(bestaand)} bestaan al · {len(mist)} met maar één scan · {len(vreemd)} onbekende bestandsnamen")
+        if omgezet:
+            voorbeeld = ", ".join(f"{naam} → {nr}{k}" for naam, nr, k in omgezet[:4])
+            st.info(f"{len(omgezet)} bestanden hebben geen v of a in de naam en zijn omgezet (oneven = voorkant, even = achterkant, twee scans = één kaart). "
+                    f"Bijvoorbeeld: {voorbeeld}. Begin een serie altijd met een oneven nummer (een voorkant).")
         if mist:
             st.warning("Een scan ontbreekt bij: " + ", ".join(f"{nr} (alleen {'voorkant' if 'v' in d else 'achterkant'})" for nr, d in sorted(mist.items()))
                        + ". Deze kaarten worden niet opgeslagen.")
