@@ -63,6 +63,31 @@ def _download_shop_db(remote, cfg, log):
     raise DeployError("shop.sqlite op de server is niet te lezen (corrupt of steeds in gebruik); er is niets gewijzigd.")
 
 
+def load_cards(conn, cfg):
+    """Kaarten die te koop staan (titel, prijs, voorraad, beide scans), als regels voor de tabel 'cards' van de catalogus."""
+    from .common import kaart_id, kaart_thumb_rel
+    base = (cfg.get("cards_base") or "").rstrip("/")
+    nl_ship = int(cfg["postcard_shipping_cents"][0])
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT kaartnummer, btrim(titel) AS titel, prijs, amount, md5(voorkant) AS hv FROM kaarten
+            WHERE COALESCE(btrim(titel), '') <> '' AND prijs IS NOT NULL AND COALESCE(amount, 0) > 0
+              AND voorkant IS NOT NULL AND achterkant IS NOT NULL
+            """
+        )
+        rows = cur.fetchall()
+    cards = []
+    for r in rows:
+        cid = kaart_id(r["kaartnummer"])
+        if cid is None:
+            continue
+        cards.append({"id": cid, "kaartnummer": r["kaartnummer"], "title": r["titel"], "price_cents": int(round(float(r["prijs"]) * 100)),
+                      "ship_cents": nl_ship, "amount": int(r["amount"]),
+                      "img": f"{base}/{kaart_thumb_rel(r['kaartnummer'], r['hv'])}" if base else ""})
+    return cards
+
+
 def publish(mode="full", execute=False, max_minutes=120, allow_overwrite=False, out_dir="webshop_dist", remote=None, conn=None,
             update_book=None, log=print):
     t0 = time.time()
@@ -119,6 +144,13 @@ def publish(mode="full", execute=False, max_minutes=120, allow_overwrite=False, 
         except Exception as exc:   # codes zijn een extraatje: een fout hier mag het publiceren niet stoppen
             cfg["discount_codes"] = []
             log(f"Kortingscodes overgeslagen: {exc}")
+        try:   # ansichtkaarten mee de catalogus in (winkelwagen en afrekenen op severein.nl)
+            cfg["cards"] = load_cards(conn, cfg)
+            log(f"Ansichtkaarten in de catalogus: {len(cfg['cards'])}.")
+        except Exception as exc:   # een fout hier (bijvoorbeeld nog geen kaartentabel) mag het publiceren van de boeken niet stoppen
+            conn.rollback()
+            cfg["cards"] = []
+            log(f"Ansichtkaarten overgeslagen: {exc}")
         image_deadline = time.time() + max_minutes * 60 * 0.4
         translator = None
         if mode == "full" and len(cfg["langs"]) > 1:

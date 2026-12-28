@@ -135,7 +135,8 @@ class Site:
         paths = json.dumps({"book": self.L("/boek/"), "checkout": self.L("/afrekenen/"), "home": self.L("/")}, separators=(",", ":"))
         cs = json.dumps(cfg["shipping_rates"], separators=(",", ":"))
         data = (f'data-extra="{cfg["extra_per_additional_book_cents"]}" data-free="{cfg["free_shipping_from_cents"]}" '
-                f'data-def="{cfg["default_shipping_cents"]}" data-p="{esc(paths)}" data-rt="{esc(cs)}"')
+                f'data-def="{cfg["default_shipping_cents"]}" data-p="{esc(paths)}" data-rt="{esc(cs)}" '
+                f'data-pc="{esc(json.dumps(list(cfg["postcard_shipping_cents"]), separators=(",", ":")))}" data-kb="{esc(cfg.get("cards_base") or "")}"')
         cats = ""
         if show_cats and self.categories:
             cats = self.cats_nav()

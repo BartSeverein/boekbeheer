@@ -16,6 +16,10 @@ def local_time(ts):
     """Unix-tijd -> Nederlandse kloktijd zonder tijdzone (zelfde formaat als Bol en Boekwinkeltjes)."""
     return dt.datetime.fromtimestamp(ts, AMS).strftime("%Y-%m-%d %H:%M:%S")
 
+from .common import is_kaart_id, kaartnummer_uit_id
+
+CARD_AUTHOR = "Ansichtkaart"   # in de orders-tabel herkennen we een kaartverkoop hieraan (book_id leeg, book_ean = kaartnummer)
+
 WEBSHOP_ID_BASE = 3_000_000_000   # orders.id = -(BASE + shop_order_id * 1000 + eenheid_nr)
 
 
@@ -157,6 +161,7 @@ def import_shop_orders(conn, shop_db_path, execute=True, update_book=None, log=p
     for o, line, pid, first in todo:
         paid = local_time(o["paid_at"] or o["created_at"])
         note = (o.get("note") or "").strip()
+        is_card = is_kaart_id(line["book_id"])
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -168,8 +173,11 @@ def import_shop_orders(conn, shop_db_path, execute=True, update_book=None, log=p
                 ON CONFLICT (id) DO NOTHING
                 """,
                 {
-                    "id": pid, "date": paid, "book_id": line["book_id"], "title": line["title"], "author": line["author"],
-                    "price": _unit_price_cents(o, line) / 100, "ship": (o["ship_cents"] / 100) if first else 0, "ean": line["isbn"],
+                    # Een kaart heeft geen boek-id: de kaart zit in book_ean (kaartnummer) en de auteur is 'Ansichtkaart'.
+                    "id": pid, "date": paid, "book_id": None if is_card else line["book_id"], "title": line["title"],
+                    "author": CARD_AUTHOR if is_card else line["author"],
+                    "price": _unit_price_cents(o, line) / 100, "ship": (o["ship_cents"] / 100) if first else 0,
+                    "ean": kaartnummer_uit_id(line["book_id"]) if is_card else line["isbn"],
                     "name": o["name"], "email": o["email"], "street": o["street"], "zip": o["postcode"], "city": o["city"],
                     "country": o["country"], "note": ((note + " | ") if note else "") + f"Webshop-bestelling #{o['id']}" + _discount_note(o) +
                     (f" — LET OP: {o['attention']}" if o.get("attention") else ""),
@@ -185,6 +193,17 @@ def import_shop_orders(conn, shop_db_path, execute=True, update_book=None, log=p
         cur.execute("SELECT id, book_id FROM orders WHERE platform = 'Webshop' AND COALESCE(stock_adjusted, FALSE) = FALSE AND book_id IS NOT NULL")
         pending = cur.fetchall()
     done = 0
+    # Verkochte kaarten: de voorraad in de kaartentabel gaat één keer omlaag (geen push naar Boekwinkeltjes).
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, book_ean FROM orders WHERE platform = 'Webshop' AND COALESCE(stock_adjusted, FALSE) = FALSE "
+                    "AND book_id IS NULL AND book_author = %(a)s AND book_ean IS NOT NULL", {"a": CARD_AUTHOR})
+        card_sales = cur.fetchall()
+    for sale in card_sales:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE kaarten SET amount = GREATEST(COALESCE(amount, 0) - 1, 0) WHERE kaartnummer = %(n)s", {"n": sale["book_ean"]})
+            cur.execute("UPDATE orders SET stock_adjusted = TRUE WHERE id = %(id)s", {"id": sale["id"]})
+        conn.commit()
+        done += 1
     for sale in pending:
         with conn.cursor() as cur:
             cur.execute("SELECT amount, price FROM books WHERE id = %(id)s", {"id": sale["book_id"]})

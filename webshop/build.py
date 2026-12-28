@@ -541,7 +541,7 @@ def config_php(cfg):
         "data_dir": "d-" + cfg["data_key"], "mollie_key": cfg["mollie_key"], "mollie_api_base": cfg["mollie_api_base"],
         "default_shipping_cents": cfg["default_shipping_cents"], "extra_cents": cfg["extra_per_additional_book_cents"],
         "free_from_cents": cfg["free_shipping_from_cents"], "countries": cfg["countries"], "reserve_seconds": 1800,
-        "rates": cfg["shipping_rates"],
+        "rates": cfg["shipping_rates"], "postcard_cents": list(cfg["postcard_shipping_cents"]),
         "smtp": {"host": cfg["smtp_host"], "port": cfg["smtp_port"], "user": cfg["smtp_user"], "pass": cfg["smtp_pass"], "from": cfg["smtp_from"]},
         "intime_key": cfg["intime_key"],
     }
@@ -878,6 +878,8 @@ def write_catalog(path, books, imported_ids, cfg, built_at, category_terms=None)
             CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, author TEXT, isbn TEXT, price_cents INTEGER,
                 ship_cents INTEGER, big INTEGER, amount INTEGER, path TEXT, img TEXT, iw INTEGER, ih INTEGER, hay TEXT, tnorm TEXT, seq INTEGER, location TEXT, cat TEXT);
             CREATE INDEX books_seq ON books(seq);
+            CREATE TABLE cards (id INTEGER PRIMARY KEY, kaartnummer TEXT UNIQUE, title TEXT, price_cents INTEGER, ship_cents INTEGER,
+                amount INTEGER, img TEXT);
             CREATE TABLE cats (cat TEXT PRIMARY KEY, label TEXT);
             CREATE TABLE cat_terms (term TEXT, cat TEXT);
             CREATE TABLE imported_orders (id INTEGER PRIMARY KEY);
@@ -885,6 +887,10 @@ def write_catalog(path, books, imported_ids, cfg, built_at, category_terms=None)
             CREATE TABLE discount_codes (code TEXT PRIMARY KEY, kind TEXT NOT NULL, pct INTEGER NOT NULL DEFAULT 0, until TEXT NOT NULL DEFAULT '');
             """
         )
+        # Ansichtkaarten (kaarten.severein.nl): alleen voor winkelwagen, voorraadcontrole en bestellen; ze staan niet in het zoeken.
+        con.executemany("INSERT OR REPLACE INTO cards VALUES (?,?,?,?,?,?,?)",
+                        [(c["id"], c["kaartnummer"], c["title"], c["price_cents"], c["ship_cents"], c["amount"], c["img"])
+                         for c in (cfg.get("cards") or [])])
         con.executemany("INSERT INTO discount_codes VALUES (?,?,?,?)",
                         [(d["code"], d["kind"], d["pct"], d["until"]) for d in (cfg.get("discount_codes") or [])])
         daily = cfg.get("daily_code") or {"active": True, "pct": 15}   # instelling voor de dagcode (zie common.daily_code)
@@ -952,7 +958,7 @@ def _write_server_files(out_dir, cfg, data_dir):
                         _lines.append(f"Redirect 301 {_o.rstrip('/')}/ {_n}")
         _redir = "\n".join(_lines) + "\n"
     _write(out_dir, ".htaccess", HTACCESS + _redir)
-    for name in ("lib.php", "checkout.php", "code.php", "search.php", "stock.php", "purge.php", "webhook.php", "status.php", "mailtest.php"):
+    for name in ("lib.php", "checkout.php", "code.php", "search.php", "stock.php", "kaart.php", "purge.php", "webhook.php", "status.php", "mailtest.php"):
         src = HERE / "php" / name
         if not src.exists():
             raise RuntimeError(f"PHP-bestand ontbreekt: {src}")

@@ -7,6 +7,36 @@ zonder externe bibliotheken, zodat het ook in een kale GitHub Actions-run werkt.
 import os
 import re
 
+# ---------- Ansichtkaarten in de winkelwagen van severein.nl ----------
+# Een kaart krijgt een getal als id, zodat hij door dezelfde winkelwagen, reservering en bestelling kan als een boek.
+# Boeken hebben id's onder deze grens; kaart 260112_01 wordt 1_000_000_000 + 260112 * 1000 + 1.
+CARD_ID_BASE = 1_000_000_000
+_KAARTNUMMER = re.compile(r"^(\d{6})_(\d{2,3})$")
+
+
+def kaart_id(kaartnummer):
+    """Numeriek id van een kaartnummer (YYMMDD_NN of YYMMDD_NNN), of None als het nummer niet in dat patroon past."""
+    m = _KAARTNUMMER.match((kaartnummer or "").strip())
+    return CARD_ID_BASE + int(m.group(1)) * 1000 + int(m.group(2)) if m else None
+
+
+def kaartnummer_uit_id(card_id):
+    """Omgekeerde van kaart_id; None als het geen kaart-id is."""
+    n = int(card_id) - CARD_ID_BASE
+    if n < 0:
+        return None
+    return f"{n // 1000:06d}_{n % 1000:02d}"
+
+
+def is_kaart_id(book_id):
+    return book_id is not None and int(book_id) >= CARD_ID_BASE
+
+
+def kaart_thumb_rel(kaartnummer, md5_voorkant):
+    """Pad van de miniatuur van een kaart op kaarten.severein.nl (zie kaarten_site.py: de hash zit in de bestandsnaam)."""
+    return f"i/{kaartnummer}-v-{md5_voorkant[:8]}-t.webp"
+
+
 # ---------- Zoektekst normaliseren ----------
 # Dezelfde tabel wordt door build.py als PHP-bestand (norm.php) meegeleverd, zodat de zoekterm in search.php
 # precies zo wordt genormaliseerd als de zoektekst in de catalogus. Pas je hier iets aan: opnieuw bouwen.
@@ -160,6 +190,7 @@ def shop_config():
         # Een boek geldt als klein pakje als zijn eigen verzendprijs (uit de database) hierop of eronder zit, anders groot.
         "small_max_cents": int(os.environ.get("WEBSHOP_SMALL_MAX_CENTS") or 400),
         "postcard_shipping_cents": _postcard_rates(),
+        "cards_base": (os.environ.get("KAARTEN_BASE_URL") or "https://kaarten.severein.nl").rstrip("/"),
         "shipping_rates": {c: list(v) for c, v in rates.items()},
         "extra_per_additional_book_cents": int(os.environ.get("WEBSHOP_EXTRA_PER_BOOK_CENTS") or 0),
         "free_shipping_from_cents": int(os.environ.get("WEBSHOP_FREE_SHIPPING_FROM_CENTS") or 0),

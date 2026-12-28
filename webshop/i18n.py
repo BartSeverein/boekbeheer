@@ -219,6 +219,7 @@ T = {
     "js_cart": ("Winkelwagen", "Cart", "Warenkorb", "Panier"),
     "js_in_cart": ("In winkelwagen gelegd", "Added to cart", "In den Warenkorb gelegt", "Ajouté au panier"),
     "js_add": ("In winkelwagen leggen", "Add to cart", "In den Warenkorb legen", "Ajouter au panier"),
+    "js_card_gone": ("Niet meer beschikbaar:", "No longer available:", "Nicht mehr verfügbar:", "Plus disponible :"),
     "js_empty": ("Je winkelwagen is leeg.", "Your cart is empty.", "Ihr Warenkorb ist leer.", "Votre panier est vide."),
     "js_remove": ("Verwijder", "Remove", "Entfernen", "Retirer"),
     "js_books": ("Boeken", "Books", "Bücher", "Livres"),
