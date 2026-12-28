@@ -174,3 +174,15 @@ with tab_invullen:
             st.session_state["kb_overslaan"] = overslaan + [nummer]
             leeg_formulier()
             st.rerun()
+        with st.expander("Kaart verwijderen (bijvoorbeeld al verkocht)"):
+            zeker = st.checkbox("Ja, verwijder deze kaart en haar scans voorgoed", key=f"kb_zeker_{nummer}")
+            if st.button("Kaart verwijderen", disabled=not zeker, key=f"kb_del_{nummer}"):
+                try:
+                    K.verwijder_kaart(nummer)
+                except Exception as exc:
+                    st.error(f"Verwijderen is niet gelukt: {exc}")
+                else:
+                    st.session_state.pop(voorstel_sleutel, None)
+                    kaarten_ui.voorstel_vergeten(nummer)
+                    leeg_formulier()
+                    st.rerun()
