@@ -56,6 +56,7 @@ with rechts:
     if nummer.strip() and K.kaart_bestaat(nummer.strip()):
         st.warning(f"Kaartnummer {nummer.strip()} bestaat al.")
 
+    kaarten_ui.voorstel_knop("nk", voor.getvalue() if voor else None, achter.getvalue() if achter else None)
     velden, themas, fout = kaarten_ui.velden_formulier("nk")
 
     if st.button("Kaart opslaan", type="primary", key=f"nk_opslaan_{n}"):

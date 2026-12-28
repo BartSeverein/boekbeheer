@@ -18,6 +18,9 @@ require_login()
 st.title("📷 Kaartdetails")
 K.toon_tabellen_melding()
 
+_n, _ms = st.session_state.pop("_db_stat", (0, 0.0))   # van de vorige herlaadronde; helpt zoeken naar wat nog traag is
+if _n:
+    st.caption(f"Vorige klik: {_n} databasevragen, samen {_ms:.0f} ms.")
 totaal = K.aantal_kaarten()
 st.caption(f"{totaal['n']} kaarten in het systeem, samen {totaal['voorraad']} op voorraad.")
 
@@ -65,6 +68,7 @@ with st.expander("Scans vervangen"):
     nieuw_v = st.file_uploader("Nieuwe voorkant", type=["jpg", "jpeg", "png"], key=f"kd_nv_{gekozen}")
     nieuw_a = st.file_uploader("Nieuwe achterkant", type=["jpg", "jpeg", "png"], key=f"kd_na_{gekozen}")
 
+kaarten_ui.voorstel_knop(f"kd_{gekozen}", kaart.get("voorkant"), kaart.get("achterkant"))
 velden, themas, fout = kaarten_ui.velden_formulier(f"kd_{gekozen}", kaart)
 
 if st.button("Wijzigingen opslaan", type="primary", key=f"kd_opslaan_{gekozen}"):

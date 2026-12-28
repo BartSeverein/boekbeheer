@@ -108,6 +108,7 @@ with tab_invullen:
         st.image(kaart["voorkant"], caption="Voorkant", width="stretch")
         st.image(kaart["achterkant"], caption="Achterkant", width="stretch")
     with rechts:
+        kaarten_ui.voorstel_knop("bw", kaart["voorkant"], kaart["achterkant"])
         velden, themas, fout = kaarten_ui.velden_formulier("bw")
         col_a, col_b = st.columns([2, 1])
         if col_a.button("Opslaan en volgende", type="primary", key=f"kb_opslaan_{nummer}"):
