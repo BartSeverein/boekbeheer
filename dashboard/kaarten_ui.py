@@ -60,6 +60,13 @@ def _pas_voorstel_toe(prefix, voorkant, achterkant=None):
         delen.append("Achterkant: " + ", ".join(
             x for x in (("beschreven" if res["beschreven"] else "onbeschreven") if res["beschreven"] is not None else "",
                         ("gelopen" if res["gelopen"] else "niet gelopen") if res["gelopen"] is not None else "") if x))
+    # Voor 1904 had de achterkant geen deelstreep (het bericht stond op de voorkant): zonder deelstreep dus de periode 'voor 1904',
+    # tenzij er al een jaartal is ingevuld (dan volgt de periode dat jaartal).
+    if res["deelstreep"] is False and not ss.get(f"{prefix}_jaar"):
+        voor_1904 = next((p for p in K.get_perioden() if "1904" in p and p.lower().startswith("voor")), None)
+        if voor_1904:
+            ss[f"{prefix}_periode_0"] = voor_1904
+            delen.append(f"Geen deelstreep op de achterkant: periode '{voor_1904}' ingevuld.")
     if res["datum"]:
         delen.append(f"Datum of poststempel op de kaart: {res['datum']} (het jaar van uitgave kan ouder zijn, dat vul ik niet in)")
     if not titel:
