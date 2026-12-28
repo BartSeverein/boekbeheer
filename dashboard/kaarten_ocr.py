@@ -59,7 +59,7 @@ def lees_voorkant(jpeg, provincies, themas=(), achterkant=None, perioden=(), sle
     vraag = (
         "Dit is een oude Nederlandse ansichtkaart: eerst de voorkant, daarna (als die er is) de achterkant. Lees de gedrukte tekst (onderschrift, plaatsnaam, uitgever) en kijk naar de afbeelding. "
         "Antwoord uitsluitend met JSON met precies deze sleutels:\n"
-        '- "onderschrift": de gedrukte beschrijving van de afbeelding, in gewone hoofdletters en kleine letters (niet in kapitalen), '
+        '- "onderschrift": de gedrukte beschrijving van de afbeelding, in gewone Nederlandse spelling (niet in kapitalen en niet alles in kleine letters): de eerste letter een hoofdletter en ook alle eigennamen met een hoofdletter, zoals straatnamen, plaatsnamen, gebouwen, personen en rivieren (bijvoorbeeld "Gezicht op de Hoogstraat" of "Kerk te Heerjansdam"), '
         "zonder plaatsnaam als die los staat, zonder uitgever en zonder kaartnummer;\n"
         '- "plaats": de plaatsnaam zoals die op de kaart staat, in gewone hoofdletters en kleine letters;\n'
         f'- "provincie": de provincie waar die plaats volgens jou het meest waarschijnlijk ligt, een van {json.dumps(provincies, ensure_ascii=False)}; '
@@ -131,6 +131,11 @@ def lees_voorkant(jpeg, provincies, themas=(), achterkant=None, perioden=(), sle
     gevraagd = {t.lower(): t for t in themas}
     gezien = data.get("themas") if isinstance(data.get("themas"), list) else []
     resultaat["themas"] = [gevraagd[t.lower()] for t in gezien if isinstance(t, str) and t.lower() in gevraagd][:3]
+    o = resultaat["onderschrift"]
+    if o:
+        if o.isupper():
+            o = o.title()   # HOOGSTRAAT -> Hoogstraat (kapitalen zijn nooit de bedoeling)
+        resultaat["onderschrift"] = o[0].upper() + o[1:]   # in ieder geval de eerste letter een hoofdletter
     if resultaat["plaats"] and resultaat["plaats"].isupper():
         resultaat["plaats"] = resultaat["plaats"].title()   # FRANEKER -> Franeker
     resultaat["provincie"] = next((p for p in provincies if resultaat["provincie"] and p.lower() == resultaat["provincie"].lower()), None)
