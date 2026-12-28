@@ -26,6 +26,22 @@ def _sleutel():
     return os.environ.get("ANTHROPIC_API_KEY")
 
 
+def _lees_json(tekst):
+    """Haalt het JSON-object uit het antwoord, ook als er een toelichting omheen staat, in een codeblok of met een komma te veel."""
+    a, b = tekst.find("{"), tekst.rfind("}")
+    if a < 0 or b <= a:
+        return None
+    stuk = tekst[a:b + 1]
+    for poging in (stuk, re.sub(r",\s*([}\]])", r"\1", stuk)):
+        try:
+            data = json.loads(poging)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
+
+
 def lees_voorkant(jpeg, provincies, themas=(), achterkant=None):
     """
     jpeg = de voorkant als JPEG-bytes (liefst al verkleind); achterkant = de achterkant op dezelfde manier, of None. Geeft een dict terug met de sleutels
@@ -62,7 +78,7 @@ def lees_voorkant(jpeg, provincies, themas=(), achterkant=None):
     inhoud.append({"type": "text", "text": vraag})
     body = {
         "model": MODEL,
-        "max_tokens": 700,
+        "max_tokens": 1500,
         "messages": [{"role": "user", "content": inhoud}],
     }
     try:
@@ -77,14 +93,12 @@ def lees_voorkant(jpeg, provincies, themas=(), achterkant=None):
             detail = r.text[:200]
         raise RuntimeError(f"Claude gaf een fout ({r.status_code}): {detail}")
 
-    tekst = "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
-    m = re.search(r"\{.*\}", tekst, re.S)
-    if not m:
-        raise RuntimeError("Het antwoord van Claude was niet te lezen.")
-    try:
-        data = json.loads(m.group(0))
-    except ValueError as exc:
-        raise RuntimeError("Het antwoord van Claude was niet te lezen.") from exc
+    antwoord = r.json()
+    tekst = "".join(b.get("text", "") for b in antwoord.get("content", []) if b.get("type") == "text")
+    data = _lees_json(tekst)
+    if data is None:
+        uittreksel = re.sub(r"\s+", " ", tekst).strip()[:300] or "(leeg antwoord)"
+        raise RuntimeError(f"Het antwoord van Claude was niet te lezen (stop: {antwoord.get('stop_reason')}). Begin van het antwoord: {uittreksel}")
 
     def schoon(v):
         v = re.sub(r"\s+", " ", v).strip() if isinstance(v, str) else None
