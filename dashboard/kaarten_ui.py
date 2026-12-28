@@ -64,10 +64,14 @@ def _pas_voorstel_toe(prefix, voorkant, achterkant=None):
         delen.append(f"Datum of poststempel op de kaart: {res['datum']} (het jaar van uitgave kan ouder zijn, dat vul ik niet in)")
     if not titel:
         delen.append("Geen tekst gevonden die als titel kan dienen.")
-    if res["uitgever"]:
-        delen.append(f"Uitgever op de kaart: {res['uitgever']}")
-    if res["overig"]:
-        delen.append(f"Overige tekst: {res['overig']}")
+    if res["uitgever"]:   # in het vrije veld 'nieuwe uitgever'; een uitgever die al bestaat (zelfde naam en plaats) wordt bij het opslaan hergebruikt
+        ss[f"{prefix}_uitgever_nieuw"] = res["uitgever"]
+        delen.append(f"Uitgever ingevuld in het vrije veld: {res['uitgever']}")
+    if res["overig"]:   # overige leesbare tekst komt in Opmerking (zonder punt aan het eind); staat er al een opmerking, dan eronder
+        tekst = res["overig"].rstrip(". ")
+        bestaand = (ss.get(f"{prefix}_opmerking") or "").strip()
+        ss[f"{prefix}_opmerking"] = tekst if not bestaand else (bestaand if tekst in bestaand else f"{bestaand}\n{tekst}")
+        delen.append("Overige tekst ingevuld bij Opmerking.")
     ss[melding_sleutel] = ("ok", "Voorstel ingevuld, controleer het voordat je opslaat." + ("  \n" + "  \n".join(delen) if delen else ""))
 
 
