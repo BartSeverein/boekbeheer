@@ -271,7 +271,7 @@
   // --- Zoeken ---
   var res = $('results');
   if (res) {
-    var q = (new URLSearchParams(location.search).get('q') || '').trim(), page = 1;
+    var sp = new URLSearchParams(location.search), q = (sp.get('q') || '').trim(), pl = (sp.get('plaats') || '').trim().slice(0, 60), page = 1;
     var qi = document.querySelector('header input[name=q]'); if (qi) qi.value = q;
     var more = $('more'), info = $('info');
     var card = function (b) {
@@ -287,7 +287,7 @@
         h('h3', { text: b.title }), h('p', { text: b.author || '' })), pr);
     };
     var run = function () {
-      fetch('/search.php?q=' + encodeURIComponent(q) + '&page=' + page + '&lang=' + encodeURIComponent(LANG)).then(function (r) { return r.json(); }).then(function (r) {
+      fetch('/search.php?q=' + encodeURIComponent(q) + (pl ? '&plaats=' + encodeURIComponent(pl) : '') + '&page=' + page + '&lang=' + encodeURIComponent(LANG)).then(function (r) { return r.json(); }).then(function (r) {
         if (!r.ok) { info.textContent = r.error || T.s_fail; return; }
         r.items.forEach(function (b) { res.appendChild(card(b)); });
         if (r.cat) {   // niets gevonden, maar de zoekterm hoort bij een categorie: die tonen we eronder
@@ -297,11 +297,11 @@
           more.hidden = page * r.per_page >= r.total;
           return;
         }
-        info.textContent = (r.meant ? T.s_meant + ' \u201c' + r.meant + '\u201d: ' : '') + (r.total ? r.total + ' ' + (r.total === 1 ? T.s_one : T.s_many) : T.s_none);
+        info.textContent = (pl ? '\u201c' + pl + '\u201d: ' : '') + (r.meant ? T.s_meant + ' \u201c' + r.meant + '\u201d: ' : '') + (r.total ? r.total + ' ' + (r.total === 1 ? T.s_one : T.s_many) : T.s_none);
         more.hidden = page * r.per_page >= r.total;
       }).catch(function () { info.textContent = T.s_fail; });
     };
-    if (q.length >= 2) { info.textContent = T.s_wait; run(); more.addEventListener('click', function () { page++; run(); }); }
+    if (q.length >= 2 || pl) { info.textContent = T.s_wait; run(); more.addEventListener('click', function () { page++; run(); }); }
     else info.textContent = T.s_min;
   }
 
