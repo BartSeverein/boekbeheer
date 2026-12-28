@@ -36,7 +36,7 @@ tabel = [{"Kaartnummer": r["kaartnummer"], "Titel": r["titel"], "Provincie": r["
           "Prijs": float(r["prijs"]) if r["prijs"] is not None else None, "Voorraad": r["amount"]}
          for r in rijen]
 st.caption(f"{len(rijen)} kaarten getoond (de nieuwste eerst, hoogstens 200). Klik op een rij om de kaart te openen.")
-keuze = st.dataframe(tabel, width="stretch", hide_index=True, on_select="rerun", selection_mode="single-row", key="kd_tabel")
+keuze = st.dataframe(tabel, width="stretch", hide_index=True, column_config={"Prijs": st.column_config.NumberColumn("Prijs", format="euro")}, on_select="rerun", selection_mode="single-row", key="kd_tabel")
 
 gekozen = None
 if keuze and keuze.selection.rows:
