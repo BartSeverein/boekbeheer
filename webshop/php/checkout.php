@@ -61,10 +61,26 @@ try {
     $ph = implode(',', array_fill(0, count($ids), '?'));
     $hasLoc = false;
     foreach ($cat->query('PRAGMA table_info(books)')->fetchAll() as $col) { if ($col['name'] === 'location') { $hasLoc = true; } }
-    $st = $cat->prepare("SELECT id, title, author, isbn, price_cents, ship_cents, big" . ($hasLoc ? ', location' : '') . " FROM books WHERE id IN ($ph)");
-    $st->execute($ids);
+    $book_ids = array_values(array_filter($ids, function ($i) { return !is_card_id($i); }));
+    $card_ids = array_values(array_filter($ids, function ($i) { return is_card_id($i); }));
     $books = [];
-    foreach ($st->fetchAll() as $r) { $books[(int)$r['id']] = $r; }
+    if ($book_ids) {
+        $ph = implode(',', array_fill(0, count($book_ids), '?'));
+        $st = $cat->prepare("SELECT id, title, author, isbn, price_cents, ship_cents, big" . ($hasLoc ? ', location' : '') . " FROM books WHERE id IN ($ph)");
+        $st->execute($book_ids);
+        foreach ($st->fetchAll() as $r) { $books[(int)$r['id']] = $r; }
+    }
+    if ($card_ids) {   // ansichtkaarten: tabel 'cards' van de catalogus
+        try {
+            $ph = implode(',', array_fill(0, count($card_ids), '?'));
+            $st = $cat->prepare("SELECT id, title, price_cents, ship_cents FROM cards WHERE id IN ($ph)");
+            $st->execute($card_ids);
+            foreach ($st->fetchAll() as $r) {
+                $books[(int)$r['id']] = ['id' => $r['id'], 'title' => $r['title'], 'author' => 'Ansichtkaart', 'isbn' => '',
+                    'price_cents' => $r['price_cents'], 'ship_cents' => $r['ship_cents'], 'big' => 0, 'location' => ''];
+            }
+        } catch (Throwable $e) {}
+    }
     $av = available_map($ids);
     $unavailable = [];
     foreach ($want as $id => $q) { if (!isset($books[$id]) || ($av[$id] ?? 0) < $q) { $unavailable[] = $id; } }

@@ -145,14 +145,33 @@ function postcode_blocked($country, $postcode) {
     return false;
 }
 
+// Een ansichtkaart heeft een id vanaf deze grens (zie webshop/common.py, kaart_id).
+const CARD_ID_BASE = 1000000000;
+function is_card_id($id) { return (int)$id >= CARD_ID_BASE; }
+
+// Verzendkosten. Boeken: tarief van het land (klein pakje, of groot als één boek groot is) + toeslag per extra boek.
+// Ansichtkaarten: één vast tarief (Nederland of buitenland), ongeacht het aantal. Zitten er beide in de bestelling,
+// dan geldt het hoogste van de twee (niet opgeteld). Gratis verzenden geldt alleen voor Nederland, over het totaalbedrag.
 function shipping_for($lines, $subtotal, $country = 'NL') {
     $c = cfg();
-    $big = 0; $n = 0;
-    foreach ($lines as $l) { $n += $l['qty']; if ((int)($l['big'] ?? 0) > $big) { $big = (int)$l['big']; } }
-    if ($n < 1) { return 0; }
-    $rates = $c['rates'] ?? [];
-    $rate = $rates[$country] ?? ($rates['OTHER'] ?? ($rates['NL'] ?? [$c['default_shipping_cents'], $c['default_shipping_cents']]));
-    $ship = (int)($rate[$big] ?? end($rate)) + $c['extra_cents'] * ($n - 1);
+    $big = 0; $n = 0; $cards = 0;
+    foreach ($lines as $l) {
+        if (is_card_id($l['book_id'] ?? 0)) { $cards += $l['qty']; continue; }
+        $n += $l['qty']; if ((int)($l['big'] ?? 0) > $big) { $big = (int)$l['big']; }
+    }
+    if ($n < 1 && $cards < 1) { return 0; }
+    $book_ship = 0;
+    if ($n > 0) {
+        $rates = $c['rates'] ?? [];
+        $rate = $rates[$country] ?? ($rates['OTHER'] ?? ($rates['NL'] ?? [$c['default_shipping_cents'], $c['default_shipping_cents']]));
+        $book_ship = (int)($rate[$big] ?? end($rate)) + $c['extra_cents'] * ($n - 1);
+    }
+    $card_ship = 0;
+    if ($cards > 0) {
+        $pc = $c['postcard_cents'] ?? [280, 422];
+        $card_ship = (int)($country === 'NL' ? $pc[0] : ($pc[1] ?? $pc[0]));
+    }
+    $ship = max($book_ship, $card_ship);
     if ($c['free_from_cents'] > 0 && $subtotal >= $c['free_from_cents'] && $country === 'NL') { $ship = 0; }
     return $ship;
 }
@@ -265,16 +284,30 @@ function available_map($ids, $skip_order = 0) {
     $out = [];
     if (!$ids) { return $out; }
     $cat = db_catalog();
+    $ids = array_values($ids);
+    $book_ids = array_values(array_filter($ids, function ($i) { return !is_card_id($i); }));
+    $card_ids = array_values(array_filter($ids, function ($i) { return is_card_id($i); }));
+    if ($book_ids) {
+        $ph = implode(',', array_fill(0, count($book_ids), '?'));
+        $st = $cat->prepare("SELECT id, amount FROM books WHERE id IN ($ph)");
+        $st->execute($book_ids);
+        foreach ($st->fetchAll() as $r) { $out[(int)$r['id']] = (int)$r['amount']; }
+    }
+    if ($card_ids) {
+        try {   // een oudere catalogus heeft de tabel 'cards' nog niet
+            $ph = implode(',', array_fill(0, count($card_ids), '?'));
+            $st = $cat->prepare("SELECT id, amount FROM cards WHERE id IN ($ph)");
+            $st->execute($card_ids);
+            foreach ($st->fetchAll() as $r) { $out[(int)$r['id']] = (int)$r['amount']; }
+        } catch (Throwable $e) {}
+    }
     $ph = implode(',', array_fill(0, count($ids), '?'));
-    $st = $cat->prepare("SELECT id, amount FROM books WHERE id IN ($ph)");
-    $st->execute(array_values($ids));
-    foreach ($st->fetchAll() as $r) { $out[(int)$r['id']] = (int)$r['amount']; }
     $imported = [];
     foreach ($cat->query('SELECT id FROM imported_orders')->fetchAll() as $r) { $imported[(int)$r['id']] = true; }
     $shop = db_shop();
     $st = $shop->prepare("SELECT l.book_id, l.qty, o.id AS oid FROM order_lines l JOIN orders o ON o.id = l.order_id
         WHERE l.book_id IN ($ph) AND o.id <> ? AND (o.status = 'paid' OR (o.status = 'open' AND o.reserved_until > ?))");
-    $st->execute(array_merge(array_values($ids), [$skip_order, time()]));
+    $st->execute(array_merge($ids, [$skip_order, time()]));
     foreach ($st->fetchAll() as $r) {
         if (isset($imported[(int)$r['oid']])) { continue; }
         $b = (int)$r['book_id'];
@@ -427,7 +460,7 @@ function sync_payment($order) {
     elseif (in_array($mstatus, ['failed', 'expired', 'canceled'], true) && $order['status'] === 'open') { $new = $mstatus; }
     if ($new === $order['status']) {
         if ($new === 'paid' && time() - (int)$order['paid_at'] < 3 * 86400
-            && ((int)$order['mailed'] < 3 || (!empty(cfg()['intime_key']) && empty($order['intime_id'])))) { retry_order_mails($order); }
+            && ((int)$order['mailed'] < 3 || (!empty(cfg()['intime_key']) && empty($order['intime_id']) && !order_only_cards($order['id'])))) { retry_order_mails($order); }
         return $new;
     }
     if ($new === 'paid') {
@@ -529,8 +562,22 @@ function intime_body($order, $lines) {
     return $b;
 }
 
+// True als alle regels van de bestelling ansichtkaarten zijn (dan hoort er geen Intime-zending te komen).
+function order_only_cards($order_id) {
+    $st = db_shop()->prepare('SELECT book_id FROM order_lines WHERE order_id = ?');
+    $st->execute([$order_id]);
+    $rows = $st->fetchAll();
+    if (!$rows) { return false; }
+    foreach ($rows as $r) { if (!is_card_id($r['book_id'])) { return false; } }
+    return true;
+}
+
 function deliver_intime($order, $lines) {
     if (empty(cfg()['intime_key']) || !empty($order['intime_id'])) { return; }
+    // Een bestelling met alleen ansichtkaarten gaat als gewone post en krijgt geen Intime-zending.
+    $only_cards = count($lines) > 0;
+    foreach ($lines as $l) { if (!is_card_id($l['book_id'] ?? 0)) { $only_cards = false; } }
+    if ($only_cards) { return; }
     [$code, $data, $raw] = intime_request('POST', '/v1/shipping/shipments/create-flat?validate=false', intime_body($order, $lines));
     $id = is_array($data) ? ($data['shipmentId'] ?? '') : '';
     if ($code === 200 && $id !== '') {
