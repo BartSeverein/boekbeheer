@@ -42,10 +42,10 @@ def _lees_json(tekst):
     return None
 
 
-def lees_voorkant(jpeg, provincies, themas=(), achterkant=None):
+def lees_voorkant(jpeg, provincies, themas=(), achterkant=None, perioden=()):
     """
     jpeg = de voorkant als JPEG-bytes (liefst al verkleind); achterkant = de achterkant op dezelfde manier, of None. Geeft een dict terug met de sleutels
-    onderschrift, plaats, provincie, ambigu, themas, uitgever, datum, beschreven, gelopen, deelstreep, overig; wat niet te lezen is, is None (themas: een lijst, mogelijk leeg). Gooit RuntimeError bij een fout die je kunt tonen.
+    onderschrift, plaats, provincie, ambigu, themas, uitgever, datum, beschreven, gelopen, deelstreep, periode, periode_reden, overig; wat niet te lezen is, is None (themas: een lijst, mogelijk leeg). Gooit RuntimeError bij een fout die je kunt tonen.
     """
     sleutel = _sleutel()
     if not sleutel:
@@ -72,6 +72,11 @@ def lees_voorkant(jpeg, provincies, themas=(), achterkant=None):
         'false als de achterkant niet zo verdeeld is: geen adresstreepjes aan de rechterhelft met een scheiding in het midden, '
         'maar bijvoorbeeld een geheel blanco achterkant of alleen een adresruimte over de volle breedte; '
         'null als je de achterkant niet hebt of het niet kunt zien;\n'
+        f'- "periode": je schatting van de periode waarin de kaart is uitgegeven, een van {json.dumps(list(perioden), ensure_ascii=False)}. '
+        "Regels: een achterkant zonder verdeling (geen deelstreep) betekent altijd de periode voor 1904. Staat er een datum of poststempel op, "
+        "dan is de kaart op of vóór dat jaar uitgegeven. Verder schat je op wat je ziet en kent: drukwijze (collotype, fotokaart, kleurendruk), "
+        "kleding, auto's en andere voertuigen, bebouwing, lettertype, postzegel en indeling van de achterkant. Kun je het niet redelijk schatten, dan null;\n"
+        '- "periode_reden": een korte zin (hoogstens twaalf woorden) waarom je die periode kiest, of null;\n'
         '- "overig": andere leesbare tekst, kort, of null.\n'
         "Verzin niets. Is iets niet leesbaar of er niet, gebruik dan null. Geen toelichting buiten de JSON."
     )
@@ -84,7 +89,7 @@ def lees_voorkant(jpeg, provincies, themas=(), achterkant=None):
     inhoud.append({"type": "text", "text": vraag})
     body = {
         "model": MODEL,
-        "max_tokens": 1500,
+        "max_tokens": 2000,
         "messages": [{"role": "user", "content": inhoud}],
     }
     try:
@@ -110,8 +115,11 @@ def lees_voorkant(jpeg, provincies, themas=(), achterkant=None):
         v = re.sub(r"\s+", " ", v).strip() if isinstance(v, str) else None
         return v or None
 
-    resultaat = {k: schoon(data.get(k)) for k in ("onderschrift", "plaats", "provincie", "uitgever", "datum", "overig")}
+    resultaat = {k: schoon(data.get(k)) for k in ("onderschrift", "plaats", "provincie", "uitgever", "datum", "periode_reden", "overig")}
     resultaat["ambigu"] = bool(data.get("ambigu"))
+    gevraagde_perioden = {p.lower(): p for p in perioden}
+    gekozen = data.get("periode")
+    resultaat["periode"] = gevraagde_perioden.get(gekozen.strip().lower()) if isinstance(gekozen, str) else None
     for k in ("beschreven", "gelopen", "deelstreep"):
         resultaat[k] = data.get(k) if isinstance(data.get(k), bool) and achterkant else None
     gevraagd = {t.lower(): t for t in themas}

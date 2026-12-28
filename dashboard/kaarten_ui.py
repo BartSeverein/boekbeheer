@@ -15,7 +15,7 @@ def _pas_voorstel_toe(prefix, voorkant, achterkant=None):
         import kaarten_ocr
         themas_alle = K.get_themas()
         res = kaarten_ocr.lees_voorkant(K.verklein_scan(voorkant), K.get_provincies(), themas_alle,
-                                        achterkant=K.verklein_scan(achterkant) if achterkant else None)
+                                        achterkant=K.verklein_scan(achterkant) if achterkant else None, perioden=K.get_perioden())
     except Exception as exc:
         ss[melding_sleutel] = ("fout", str(exc))
         return
@@ -60,13 +60,17 @@ def _pas_voorstel_toe(prefix, voorkant, achterkant=None):
         delen.append("Achterkant: " + ", ".join(
             x for x in (("beschreven" if res["beschreven"] else "onbeschreven") if res["beschreven"] is not None else "",
                         ("gelopen" if res["gelopen"] else "niet gelopen") if res["gelopen"] is not None else "") if x))
-    # Voor 1904 had de achterkant geen deelstreep (het bericht stond op de voorkant): zonder deelstreep dus de periode 'voor 1904',
-    # tenzij er al een jaartal is ingevuld (dan volgt de periode dat jaartal).
-    if res["deelstreep"] is False and not ss.get(f"{prefix}_jaar"):
-        voor_1904 = next((p for p in K.get_perioden() if "1904" in p and p.lower().startswith("voor")), None)
-        if voor_1904:
-            ss[f"{prefix}_periode_0"] = voor_1904
-            delen.append(f"Geen deelstreep op de achterkant: periode '{voor_1904}' ingevuld.")
+    # Periode (alleen een voorstel, en alleen als er nog geen jaartal is ingevuld: dan volgt de periode het jaartal).
+    # Een achterkant zonder deelstreep is altijd van voor 1904; anders geldt de schatting van Claude.
+    if not ss.get(f"{prefix}_jaar"):
+        periode = res["periode"]
+        reden = res["periode_reden"]
+        if res["deelstreep"] is False:
+            periode = next((p for p in K.get_perioden() if "1904" in p and p.lower().startswith("voor")), periode)
+            reden = "geen deelstreep op de achterkant"
+        if periode:
+            ss[f"{prefix}_periode_0"] = periode
+            delen.append(f"Periode geschat: {periode}" + (f" ({reden})" if reden else "") + ". Dit is een schatting.")
     if res["datum"]:
         delen.append(f"Datum of poststempel op de kaart: {res['datum']} (het jaar van uitgave kan ouder zijn, dat vul ik niet in)")
     if not titel:
