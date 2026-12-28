@@ -287,10 +287,14 @@ _BW_LANG_LOOKUP = {alias: code for code, names in _BW_LANG_ALIASES.items() for a
 _BW_MULTI = {"met", "multi", "multilingual", "meertalig", "mehrsprachig", "multilingue", "poly"}
 
 
-# Zo wil Boekwinkeltjes de taal ontvangen: hoofdletters, en voor Engels GB en voor Japans JP (opgave Boekwinkeltjes, 27 december 2026).
-# Een code die hier niet in staat sturen we NIET mee: het veld blijft dan zoals het bij Boekwinkeltjes staat, in plaats van op
-# "onbekend" te worden gezet. Vul deze lijst aan zodra Boekwinkeltjes de volledige lijst met toegestane codes heeft gegeven.
-_BW_SEND = {"nl": "NL", "en": "GB", "de": "DE", "fr": "FR", "es": "ES", "it": "IT", "ja": "JP"}
+# Zo wil Boekwinkeltjes de taal ontvangen: hoofdletters, en voor Engels GB, voor Japans JP, voor Fries FS, enzovoort. Dit zijn de codes uit
+# het keuzemenu "Taal" op Boekwinkeltjes (opgave 27 december 2026). MET (meertalig) sturen we nooit: dat wordt GB.
+_BW_CODES = ("NL GB DE FR AF ES NO SE DK FS AL AD AR BA BY BS BG IM EO EE FO FA FI GR GM HU IW IS ID IE IT JP YH HR LV LA LT LU MK MT "
+             "ZH ME NG OS UA PL PT RO RU RS SI SK CZ TR CY").split()
+# onze interne (kleine-letter)code -> code van Boekwinkeltjes, waar die afwijkt van de hoofdletterversie
+_BW_SEND = {"en": "GB", "sv": "SE", "da": "DK", "fy": "FS", "el": "GR", "he": "IW", "ja": "JP", "cs": "CZ", "zh": "ZH"}
+for _c in _BW_CODES:
+    _BW_SEND.setdefault(_c.lower(), _c)
 
 
 def to_bw_language(raw):
@@ -4712,7 +4716,46 @@ def take_weekly_stock_snapshot():
                   f"verkoopwaarde € {values['bw_v']:.2f} (waarvan € {values['bol_v']:.2f} op Bol)")
         _log(conn, "pull", "weekly_stock_snapshot", "ok", detail)
         conn.commit()
-        return [f"Meting van {measured_on.isoformat()} bewaard: {detail}."]
+        regels = [f"Meting van {measured_on.isoformat()} bewaard: {detail}."]
+        # Ook de ansichtkaarten meten (voor de grafieken 'Kaartenvoorraad' op Home). Mislukt dat, dan blijft de boekenmeting staan.
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT to_regclass('kaarten')")
+                if cur.fetchone()["to_regclass"] is not None:
+                    cur.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS kaarten_stock_snapshots (
+                            measured_on DATE PRIMARY KEY,
+                            taken_at    TIMESTAMPTZ DEFAULT now(),
+                            titles      INTEGER NOT NULL,
+                            units       INTEGER NOT NULL,
+                            value       NUMERIC
+                        )
+                        """
+                    )
+                    cur.execute("ALTER TABLE kaarten_stock_snapshots ENABLE ROW LEVEL SECURITY")
+                    cur.execute(
+                        """
+                        SELECT COUNT(*) AS titles, COALESCE(SUM(amount), 0) AS units, COALESCE(SUM(COALESCE(prijs, 0) * amount), 0) AS value
+                        FROM kaarten WHERE COALESCE(btrim(titel), '') <> '' AND COALESCE(amount, 0) > 0
+                        """
+                    )
+                    k = cur.fetchone()
+                    cur.execute(
+                        """
+                        INSERT INTO kaarten_stock_snapshots (measured_on, taken_at, titles, units, value)
+                        VALUES (%(d)s, now(), %(t)s, %(u)s, %(v)s)
+                        ON CONFLICT (measured_on) DO UPDATE SET taken_at = now(), titles = excluded.titles,
+                            units = excluded.units, value = excluded.value
+                        """,
+                        {"d": measured_on, "t": int(k["titles"]), "u": int(k["units"]), "v": round(float(k["value"]), 2)},
+                    )
+                    regels.append(f"Kaartenmeting bewaard: {int(k['titles'])} kaarten, verkoopwaarde € {float(k['value']):.2f}.")
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            regels.append(f"Kaartenmeting mislukt: {exc}")
+        return regels
     finally:
         conn.close()
 

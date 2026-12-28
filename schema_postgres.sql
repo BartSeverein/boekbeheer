@@ -239,6 +239,16 @@ ALTER TABLE book_activity_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE isbn_prefix_observations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE weekly_stock_snapshots ENABLE ROW LEVEL SECURITY;
 
+-- Maandelijkse meting van de ansichtkaarten (grafieken 'Kaartenvoorraad' op Home); gevuld door dezelfde voorraadmeting.
+CREATE TABLE IF NOT EXISTS kaarten_stock_snapshots (
+    measured_on DATE PRIMARY KEY,
+    taken_at    TIMESTAMPTZ DEFAULT now(),
+    titles      INTEGER NOT NULL,   -- kaarten met titel en voorraad > 0
+    units       INTEGER NOT NULL,
+    value       NUMERIC             -- som van prijs x voorraad (euro)
+);
+ALTER TABLE kaarten_stock_snapshots ENABLE ROW LEVEL SECURITY;
+
 
 -- Bruto omzet per maand en platform uit de tijd dat de orders nog niet in het systeem stonden (bijvoorbeeld Bol, dat maar een maand terug geeft).
 -- Voor een maand met een bedrag hier gebruikt de omzetgrafiek dit bedrag in plaats van de som van de orders. Bedrag = boekprijs zonder verzendkosten.
