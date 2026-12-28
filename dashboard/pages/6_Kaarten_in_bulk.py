@@ -20,10 +20,18 @@ require_login()
 st.title("🗃️ Kaarten in bulk")
 K.toon_tabellen_melding()
 
+def formulier_prefix():
+    """Sleutelvoorvoegsel van het invulformulier. Het getal gaat bij elke volgende kaart omhoog: nieuwe sleutels = nieuwe, lege velden
+    (alleen sleutels uit de sessie wissen ververst de velden in de browser niet altijd)."""
+    return f"bw{st.session_state.get('kb_formulier', 0)}"
+
+
 def leeg_formulier():
-    """Wist alle velden van het invulformulier, zodat de volgende kaart met een leeg formulier begint."""
-    for sleutel in [k for k in st.session_state if str(k).startswith("bw_")]:
+    """Zorgt dat de volgende kaart met een leeg formulier begint."""
+    oud = formulier_prefix() + "_"
+    for sleutel in [k for k in st.session_state if str(k).startswith(oud)]:
         del st.session_state[sleutel]
+    st.session_state["kb_formulier"] = st.session_state.get("kb_formulier", 0) + 1
 
 
 tab_upload, tab_invullen = st.tabs(["1. Scans uploaden", "2. Invullen"])
@@ -116,8 +124,8 @@ with tab_invullen:
         st.image(kaart["voorkant"], caption="Voorkant", width="stretch")
         st.image(kaart["achterkant"], caption="Achterkant", width="stretch")
     with rechts:
-        kaarten_ui.voorstel_knop("bw", kaart["voorkant"], kaart["achterkant"])
-        velden, themas, fout = kaarten_ui.velden_formulier("bw")
+        kaarten_ui.voorstel_knop(formulier_prefix(), kaart["voorkant"], kaart["achterkant"])
+        velden, themas, fout = kaarten_ui.velden_formulier(formulier_prefix())
         col_a, col_b = st.columns([2, 1])
         if col_a.button("Opslaan en volgende", type="primary", key=f"kb_opslaan_{nummer}"):
             if fout:
