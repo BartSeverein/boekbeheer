@@ -7,6 +7,32 @@ $lang = pick_lang($_GET['lang'] ?? 'nl');
 $per = 24;
 $q = norm(substr((string)($_GET['q'] ?? ''), 0, 100));
 $page = max(1, min(200, (int)($_GET['page'] ?? 1)));
+// ?plaats=Alkmaar: alle boeken met die plaats in categorie 3 (de verwijzing vanaf kaarten.severein.nl).
+$plaats = norm(substr((string)($_GET['plaats'] ?? ''), 0, 60));
+if ($plaats !== '') {
+    if (!extension_loaded('pdo_sqlite') || !is_file(data_path('catalog.sqlite'))) { json_out(['ok' => false, 'error' => tr('php_search_fail', $lang)], 500); }
+    try {
+        $db = db_catalog();
+        $st = $db->prepare("SELECT COUNT(*) AS n FROM books WHERE instr(places, ?) > 0");
+        $st->execute(['|' . $plaats . '|']);
+        $total = (int)$st->fetch()['n'];
+        $st = $db->prepare("SELECT id, title, author, price_cents, ship_cents, big, amount, path, img, iw, ih FROM books WHERE instr(places, ?) > 0
+            ORDER BY seq LIMIT $per OFFSET " . (($page - 1) * $per));
+        $st->execute(['|' . $plaats . '|']);
+        $items = [];
+        foreach ($st->fetchAll() as $r) {
+            $url = $r['path'];
+            if (strpos($url, '/boek/') === 0) { $url = (i18n()['paths']['book'][$lang] ?? '/boek/') . substr($url, 6); }
+            $items[] = ['title' => $r['title'], 'author' => $r['author'], 'price' => (int)$r['price_cents'], 'url' => $url,
+                        'img' => $r['img'], 'w' => (int)$r['iw'], 'h' => (int)$r['ih'], 'id' => (int)$r['id'],
+                        'ship' => (int)$r['ship_cents'], 'big' => (int)$r['big'], 'max' => (int)$r['amount'], 'path' => $r['path']];
+        }
+        json_out(['ok' => true, 'items' => $items, 'total' => $total, 'per_page' => $per], 200, 'public, max-age=60');
+    } catch (Throwable $e) {
+        error_log('search.php (plaats): ' . $e->getMessage());
+        json_out(['ok' => false, 'code' => 'exception', 'error' => tr('php_search_fail', $lang)], 500);
+    }
+}
 if (strlen($q) < 2) { json_out(['ok' => false, 'error' => tr('php_search_min', $lang)], 400); }
 $tokens = array_slice(array_unique(explode(' ', $q)), 0, 6);
 if (!extension_loaded('pdo_sqlite')) { json_out(['ok' => false, 'code' => 'no_pdo_sqlite', 'error' => tr('php_search_fail', $lang)], 500); }
