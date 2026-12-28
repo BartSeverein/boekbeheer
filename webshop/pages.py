@@ -10,7 +10,7 @@ import re
 from urllib.parse import quote
 
 from . import i18n
-from .common import address_for, eur
+from .common import address_for, eur, norm
 from .icons import icon
 
 
@@ -73,6 +73,40 @@ class Site:
 
     def eur(self, cents):
         return eur(cents, self.lang)
+
+    # --- Ansichtkaarten (kaarten.severein.nl): alleen in het Nederlands ---
+    def cards_intro(self):
+        """Zin op de homepage over de kaartenafdeling (alleen Nederlands)."""
+        base = (self.cfg.get("cards_base") or "") if hasattr(self, "cfg") else ""
+        if self.lang != "nl" or not base:
+            return ""
+        return (f'<p>Naast boeken verkoop ik ook oude ansichtkaarten, die vind je in een aparte '
+                f'<a href="{esc(base)}/">kaartenafdeling</a> van mijn webshop.</p>')
+
+    def cards_for_book(self, b):
+        """Verwijzing naar ansichtkaarten van de plaatsen in categorie 3 van het boek (alleen Nederlands)."""
+        cfg = self.cfg if hasattr(self, "cfg") else {}
+        base, places = (cfg.get("cards_base") or ""), (cfg.get("card_places") or {})
+        if self.lang != "nl" or not base or not places:
+            return ""
+        out, seen = [], set()
+        for raw in (b.get("category3") or "").split(","):
+            key = norm(raw)
+            if not key or key in seen or key not in places:
+                continue
+            seen.add(key)
+            e = places[key]
+            url = f'{esc(base)}/plaats/{esc(e["slug"])}/'
+            name = esc(e["name"])
+            if e["n"] == 1:
+                out.append(f'<p>Misschien ben je ook geïnteresseerd in een oude ansichtkaart van {name}. '
+                           f'Klik <a href="{url}">hier</a> om hem te bekijken in het kaartenafdeling van mijn webshop!</p>')
+            else:
+                out.append(f'<p>Misschien ben je ook geïnteresseerd in oude ansichtkaarten van {name}. '
+                           f'Klik <a href="{url}">hier</a> om ze alle {e["n"]} te bekijken in het kaartenafdeling van mijn webshop!</p>')
+            if len(out) >= 3:
+                break
+        return f'<div class="xsell">{"".join(out)}</div>' if out else ""
 
     def free_amount(self):
         """Grens voor gratis verzending als tekst zonder ',00' (€ 50); None als die uit staat of Nederland niet in de lijst staat."""
@@ -253,7 +287,7 @@ class Site:
             free = self.t("p_free_ship_desc", amount=amount) if amount else ""
             desc = self.t("p_home_desc", N=f"{n:,}".replace(",", sep), free=free)
         body = (f'<div class="hc"><h1 class="sr">{esc(cfg["name"])}</h1><h2>{esc(self.t("p_newest"))}</h2>' + self.grid(newest)
-                + "<!--CATS-->" + f'<section class="aboutme"><h2>{esc(self.t("p_about_me"))}</h2><p>{esc(self.t("p_about_me_text"))}</p></section></div>')
+                + "<!--CATS-->" + f'<section class="aboutme"><h2>{esc(self.t("p_about_me"))}</h2><p>{esc(self.t("p_about_me_text"))}</p>{self.cards_intro()}</section></div>')
         ld = [{
             "@context": "https://schema.org", "@type": "BookStore", "name": cfg["name"], "alternateName": "Severein", "url": self.url(self.L("/")),
             "description": self.tagline,
@@ -433,7 +467,7 @@ class Site:
         )
         body = nav + f"<article class=\"book\"><div>{gallery}</div><div><h1>{esc(b['title'])}</h1>" + \
             (f"<p>{esc(b['author'])}</p>" if b.get("author") else "") + buy + (f"<dl>{''.join(rows)}</dl>" if rows else "") + \
-            (f"<h2>{esc(self.t('p_about_nl' if loc.get('long_fb') and self.lang != 'nl' else 'p_about'))}</h2>{desc_html}" if desc_html else "") + ("" if sold else share) + "</div></article>" + \
+            (f"<h2>{esc(self.t('p_about_nl' if loc.get('long_fb') and self.lang != 'nl' else 'p_about'))}</h2>{desc_html}" if desc_html else "") + self.cards_for_book(b) + ("" if sold else share) + "</div></article>" + \
             (f'<section class="similar"><h2>{esc(self.t("p_similar"))}</h2>{self.grid(similar, nolazy=True)}</section>' if similar else "") + \
             (f'<section class="similar"><h2>{esc(self.t("p_more_by", author=more_by["name"]))}</h2>{self.grid(more_by["others"])}'
              + (f'<p><a href="{self.L("/auteur/" + more_by["slug"] + "/")}" class="il">{icon("author")}{esc(self.t("p_more_all", total=more_by["total"], author=more_by["name"]))}</a></p>' if more_by.get("slug") else "")

@@ -116,7 +116,7 @@ def load_from_postgres(conn):
         cur.execute(
             """
             SELECT id, title, author, COALESCE(NULLIF(publisher_name, ''), publisher) AS publisher, ean, language,
-                   short_description, long_description, price, shipping_cost, amount, category1, category2, listing_date, location, shipping_format
+                   short_description, long_description, price, shipping_cost, amount, category1, category2, category3, listing_date, location, shipping_format
             FROM books
             WHERE COALESCE(amount, 0) > 0 AND COALESCE(pending_create, FALSE) = FALSE AND COALESCE(queued, FALSE) = FALSE
               AND price IS NOT NULL AND price > 0 AND COALESCE(title, '') <> ''
@@ -129,7 +129,7 @@ def load_from_postgres(conn):
             cur.execute(
                 """
                 SELECT id, title, author, COALESCE(NULLIF(publisher_name, ''), publisher) AS publisher, ean, language,
-                       short_description, long_description, price, shipping_cost, amount, category1, category2, listing_date, location, shipping_format
+                       short_description, long_description, price, shipping_cost, amount, category1, category2, category3, listing_date, location, shipping_format
                 FROM books
                 WHERE COALESCE(amount, 0) <= 0 AND COALESCE(pending_create, FALSE) = FALSE AND COALESCE(queued, FALSE) = FALSE
                   AND price IS NOT NULL AND price > 0 AND COALESCE(title, '') <> ''
@@ -183,7 +183,7 @@ def load_from_postgres(conn):
             "id": int(r["id"]), "title": r["title"], "author": r["author"], "publisher": r["publisher"], "isbn": r["ean"],
             "language": r["language"], "short": r["short_description"], "long": r["long_description"],
             "price": float(r["price"]), "shipping": float(r["shipping_cost"]) if r["shipping_cost"] is not None else None,
-            "amount": int(r["amount"]), "category1": r["category1"], "category2": r["category2"],
+            "amount": int(r["amount"]), "category1": r["category1"], "category2": r["category2"], "category3": r.get("category3"),
             "listing_date": r["listing_date"], "shipping_format": r.get("shipping_format"), "china_loc": "C" in (r.get("location") or "").upper(), "db_pages": db_pages.get(int(r["id"])),
             "images": [{"image_id": i["image_id"], "url_large": i["url_large"], "url_medium": i["url_medium"],
                         "has_data": bool(i["has_data"]), "web_extra": bool(i.get("web_extra"))} for i in images.get(int(r["id"]), [])],
@@ -867,6 +867,13 @@ Require all denied
 """
 
 
+def book_places(category3):
+    """Plaatsen uit categorie 3 van een boek (kommagescheiden), genormaliseerd, als '|alkmaar|ede|' (voor zoeken op plaats); leeg als er geen zijn."""
+    names = [norm(x) for x in (category3 or "").split(",")]
+    names = [x for x in names if x]
+    return "|" + "|".join(names) + "|" if names else ""
+
+
 def write_catalog(path, books, imported_ids, cfg, built_at, category_terms=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
@@ -876,7 +883,7 @@ def write_catalog(path, books, imported_ids, cfg, built_at, category_terms=None)
         con.executescript(
             """
             CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, author TEXT, isbn TEXT, price_cents INTEGER,
-                ship_cents INTEGER, big INTEGER, amount INTEGER, path TEXT, img TEXT, iw INTEGER, ih INTEGER, hay TEXT, tnorm TEXT, seq INTEGER, location TEXT, cat TEXT);
+                ship_cents INTEGER, big INTEGER, amount INTEGER, path TEXT, img TEXT, iw INTEGER, ih INTEGER, hay TEXT, tnorm TEXT, seq INTEGER, location TEXT, cat TEXT, places TEXT);
             CREATE INDEX books_seq ON books(seq);
             CREATE TABLE cards (id INTEGER PRIMARY KEY, kaartnummer TEXT UNIQUE, title TEXT, price_cents INTEGER, ship_cents INTEGER,
                 amount INTEGER, img TEXT);
@@ -903,8 +910,9 @@ def write_catalog(path, books, imported_ids, cfg, built_at, category_terms=None)
             # cat: het (Nederlandse) pad van de meest specifieke categorie van het boek; search.php toont daarmee een categorie.
             cat = f"/categorie/{b['c1_slug']}/" + (f"{b['c2_slug']}/" if b.get("c2_slug") else "")
             rows.append((b["id"], b["title"], b["author"], b["isbn"], b["price_cents"], b["ship_cents"], b["big"], b["amount"], b["path"],
-                         th[0] if th else None, th[1] if th else None, th[2] if th else None, hay, norm(b["title"]), b["seq"], b.get("location"), cat))
-        con.executemany("INSERT INTO books VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                         th[0] if th else None, th[1] if th else None, th[2] if th else None, hay, norm(b["title"]), b["seq"], b.get("location"), cat,
+                         book_places(b.get("category3"))))
+        con.executemany("INSERT INTO books VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
         # Termen per categorie (Categoriebeheer), alleen voor categorieën waar nu boeken in staan: 'niets gevonden' op de
         # zoekpagina stelt daarmee een categorie voor. De naam van de categorie zelf telt ook als term.
         cats, by_key = {}, {}

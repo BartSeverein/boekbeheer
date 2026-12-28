@@ -71,9 +71,10 @@ def load_cards(conn, cfg):
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT kaartnummer, btrim(titel) AS titel, prijs, amount, md5(voorkant) AS hv FROM kaarten
-            WHERE COALESCE(btrim(titel), '') <> '' AND prijs IS NOT NULL AND COALESCE(amount, 0) > 0
-              AND voorkant IS NOT NULL AND achterkant IS NOT NULL
+            SELECT k.kaartnummer, btrim(k.titel) AS titel, k.prijs, k.amount, md5(k.voorkant) AS hv, pl.naam AS plaats
+            FROM kaarten k LEFT JOIN kaart_plaatsen pl ON pl.id = k.plaats_id
+            WHERE COALESCE(btrim(k.titel), '') <> '' AND k.prijs IS NOT NULL AND COALESCE(k.amount, 0) > 0
+              AND k.voorkant IS NOT NULL AND k.achterkant IS NOT NULL
             """
         )
         rows = cur.fetchall()
@@ -83,7 +84,7 @@ def load_cards(conn, cfg):
         if cid is None:
             continue
         cards.append({"id": cid, "kaartnummer": r["kaartnummer"], "title": r["titel"], "price_cents": int(round(float(r["prijs"]) * 100)),
-                      "ship_cents": nl_ship, "amount": int(r["amount"]),
+                      "ship_cents": nl_ship, "amount": int(r["amount"]), "plaats": r["plaats"],
                       "img": f"{base}/{kaart_thumb_rel(r['kaartnummer'], r['hv'])}" if base else ""})
     return cards
 
@@ -146,10 +147,19 @@ def publish(mode="full", execute=False, max_minutes=120, allow_overwrite=False, 
             log(f"Kortingscodes overgeslagen: {exc}")
         try:   # ansichtkaarten mee de catalogus in (winkelwagen en afrekenen op severein.nl)
             cfg["cards"] = load_cards(conn, cfg)
+            # Per plaats: hoeveel kaarten er te koop zijn (voor de verwijzing op boekpagina's over die plaats).
+            from .common import kaarten_slug, norm
+            places = {}
+            for c in cfg["cards"]:
+                if c.get("plaats"):
+                    e = places.setdefault(norm(c["plaats"]), {"name": c["plaats"], "n": 0, "slug": kaarten_slug(c["plaats"])})
+                    e["n"] += 1
+            cfg["card_places"] = places
             log(f"Ansichtkaarten in de catalogus: {len(cfg['cards'])}.")
         except Exception as exc:   # een fout hier (bijvoorbeeld nog geen kaartentabel) mag het publiceren van de boeken niet stoppen
             conn.rollback()
             cfg["cards"] = []
+            cfg["card_places"] = {}
             log(f"Ansichtkaarten overgeslagen: {exc}")
         image_deadline = time.time() + max_minutes * 60 * 0.4
         translator = None

@@ -33,6 +33,13 @@ def is_kaart_id(book_id):
     return book_id is not None and int(book_id) >= CARD_ID_BASE
 
 
+def kaarten_slug(tekst):
+    """Adresdeel voor plaats, provincie, thema en periode op kaarten.severein.nl (ook gebruikt voor de link vanuit de boekenshop)."""
+    import unicodedata
+    t = unicodedata.normalize("NFKD", (tekst or "").replace("–", "-").replace("—", "-")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", t).strip("-") or "x"
+
+
 def kaart_thumb_rel(kaartnummer, md5_voorkant):
     """Pad van de miniatuur van een kaart op kaarten.severein.nl (zie kaarten_site.py: de hash zit in de bestandsnaam)."""
     return f"i/{kaartnummer}-v-{md5_voorkant[:8]}-t.webp"
