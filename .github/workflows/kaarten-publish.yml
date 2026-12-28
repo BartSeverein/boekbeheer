@@ -46,6 +46,10 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           KAARTEN_INDEXEREN: ${{ github.event.inputs.indexeren }}
           WEBSHOP_POSTCARD_SHIPPING: ${{ vars.WEBSHOP_POSTCARD_SHIPPING }}
+          WEBSHOP_FREE_SHIPPING_FROM_CENTS: ${{ vars.WEBSHOP_FREE_SHIPPING_FROM_CENTS }}
+          WEBSHOP_NAME: ${{ secrets.WEBSHOP_NAME }}
+          WEBSHOP_COPYRIGHT_NAME: ${{ secrets.WEBSHOP_COPYRIGHT_NAME }}
+          WEBWINKELKEUR_ID: ${{ secrets.WEBWINKELKEUR_ID }}
           KAARTEN_SFTP_ROOT: ${{ secrets.KAARTEN_SFTP_ROOT }}
           WEBSHOP_SFTP_HOST: ${{ secrets.WEBSHOP_SFTP_HOST }}
           WEBSHOP_SFTP_PORT: ${{ vars.WEBSHOP_SFTP_PORT }}
