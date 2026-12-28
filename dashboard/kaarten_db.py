@@ -36,9 +36,11 @@ def _gedeelde_conn():
 
 def _met_gedeelde_conn(actie):
     """Voert actie(cursor) uit op de gedeelde verbinding; is die intussen verbroken (stil gelegen), dan eenmaal opnieuw verbinden."""
+    import time
     import psycopg2
     for poging in (1, 2):
         conn = _gedeelde_conn()
+        t0 = time.perf_counter()
         try:
             with conn.cursor() as cur:
                 return actie(cur)
@@ -50,6 +52,9 @@ def _met_gedeelde_conn(actie):
                 pass
             if poging == 2:
                 raise
+        finally:
+            n, ms = st.session_state.get("_db_stat", (0, 0.0))   # meting voor het regeltje op Kaartdetails
+            st.session_state["_db_stat"] = (n + 1, ms + (time.perf_counter() - t0) * 1000)
 
 
 def _query(sql, params=None):
@@ -125,6 +130,7 @@ def _wis_kaartcache():
     """Na elke wijziging aan kaarten: de getoonde scans en het aantal kaarten opnieuw ophalen."""
     get_scans.clear()
     aantal_kaarten.clear()
+    zoek_kaarten.clear()
 
 
 def clear_lijsten():
@@ -175,6 +181,21 @@ def kaartnummer_uit_bestandsnaam(naam):
     return m.group(1), m.group(2).lower()
 
 
+def kaartnummer_uit_volgnummer(naam):
+    """
+    Voor scans die gewoon doorgenummerd zijn, zonder v en a: oneven = voorkant, even = achterkant, twee opeenvolgende scans zijn één kaart.
+    '260130_001.jpg' -> ('260130_01', 'v'); '260130_002.jpg' -> ('260130_01', 'a'); '260130_003.jpg' -> ('260130_02', 'v').
+    Geeft (None, None) als de naam niet op een volgnummer eindigt.
+    """
+    stam = re.sub(r"\.[A-Za-z0-9]+$", "", naam or "").strip()
+    m = re.match(r"^(.+?)[_ -]?(\d+)$", stam)
+    if not m or int(m.group(2)) < 1:
+        return None, None
+    n = int(m.group(2))
+    kaart = (n + 1) // 2
+    return f"{m.group(1).rstrip('_ -')}_{kaart:0{3 if kaart > 99 else 2}d}", ("v" if n % 2 else "a")
+
+
 # ---------- Kaarten ----------
 
 KAART_VELDEN = ["titel", "provincie", "plaats_id", "uitgever_id", "periode", "jaar_uitgave", "beschreven", "gelopen",
@@ -192,6 +213,23 @@ def _zet_themas(cur, kaartnummer, themas):
             "INSERT INTO kaart_thema_koppeling (kaartnummer, thema, is_hoofd) VALUES (%(n)s, %(t)s, %(h)s)",
             {"n": kaartnummer, "t": t, "h": i == 0},
         )
+
+
+def provincies_voor_plaats(naam):
+    """Alle provincies waarin al een plaats met deze naam (of een bekende schrijfwijze) staat."""
+    naam = re.sub(r"\s+", " ", (naam or "")).strip()
+    if not naam:
+        return []
+    rows = _query(
+        """
+        SELECT provincie FROM kaart_plaatsen WHERE lower(naam) = lower(%(n)s)
+        UNION
+        SELECT provincie FROM kaart_plaats_alias WHERE lower(alias) = lower(%(n)s)
+        ORDER BY 1
+        """,
+        {"n": naam},
+    )
+    return [r["provincie"] for r in rows]
 
 
 def plaats_id_voor(provincie, naam):
@@ -313,6 +351,7 @@ def verwijder_kaart(kaartnummer):
     return n
 
 
+@st.cache_data(ttl=30, show_spinner=False, max_entries=40)
 def zoek_kaarten(tekst="", provincie=None, plaats_id=None, thema=None, alleen_voorraad=False, limiet=200):
     """Zoekt op kaartnummer, titel of plaatsnaam. Geeft lichte rijen (zonder scans) terug, nieuwste eerst."""
     where, p = ["TRUE"], {"lim": limiet}
@@ -354,17 +393,18 @@ def get_scans(kaartnummer):
 def get_kaart(kaartnummer, met_scans=True):
     rows = _query(
         """
-        SELECT kaartnummer, titel, provincie, plaats_id, uitgever_id, periode, jaar_uitgave, beschreven, gelopen, stempeldoordruk,
-               kleur, prijs, amount, locatie, opmerking, created_by, created_at
-        FROM kaarten WHERE kaartnummer = %(n)s
+        SELECT k.kaartnummer, k.titel, k.provincie, k.plaats_id, k.uitgever_id, k.periode, k.jaar_uitgave, k.beschreven, k.gelopen,
+               k.stempeldoordruk, k.kleur, k.prijs, k.amount, k.locatie, k.opmerking, k.created_by, k.created_at,
+               COALESCE((SELECT array_agg(t.thema ORDER BY t.is_hoofd DESC, t.thema) FROM kaart_thema_koppeling t
+                         WHERE t.kaartnummer = k.kaartnummer), ARRAY[]::text[]) AS themas
+        FROM kaarten k WHERE k.kaartnummer = %(n)s
         """,
         {"n": kaartnummer},
     )
     if not rows:
         return None
     kaart = dict(rows[0])
-    kaart["themas"] = [r["thema"] for r in _query(
-        "SELECT thema FROM kaart_thema_koppeling WHERE kaartnummer = %(n)s ORDER BY is_hoofd DESC, thema", {"n": kaartnummer})]
+    kaart["themas"] = list(kaart["themas"] or [])
     if met_scans:
         kaart["voorkant"], kaart["achterkant"] = get_scans(kaartnummer)
     return kaart
