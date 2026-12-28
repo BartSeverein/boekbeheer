@@ -124,8 +124,38 @@ with tab_invullen:
         st.image(kaart["voorkant"], caption="Voorkant", width="stretch")
         st.image(kaart["achterkant"], caption="Achterkant", width="stretch")
     with rechts:
-        kaarten_ui.voorstel_knop(formulier_prefix(), kaart["voorkant"], kaart["achterkant"])
-        velden, themas, fout = kaarten_ui.velden_formulier(formulier_prefix())
+        # Claude bekijkt elke kaart zodra je eraan toe bent en vult het voorstel al in; het blauwe vakje laat zien wat hij heeft gedaan.
+        # Het voorstel wordt per kaart onthouden, dus een klik elders in het formulier vraagt het niet opnieuw.
+        voorstel_sleutel = f"kb_voorstel_{nummer}"
+        if voorstel_sleutel not in st.session_state:
+            with st.spinner("Claude kijkt naar de kaart…"):
+                try:
+                    kaarten_ui.voorstel_starten(nummer, kaart["voorkant"], kaart["achterkant"])   # loopt al als het alvast is opgevraagd
+                    st.session_state[voorstel_sleutel] = ("ok", kaarten_ui.voorstel_uit_res(kaarten_ui.voorstel_afwachten(nummer)))
+                except Exception as exc:
+                    kaarten_ui.voorstel_vergeten(nummer)   # zodat 'Opnieuw proberen' echt opnieuw vraagt
+                    st.session_state[voorstel_sleutel] = ("fout", str(exc) or "Claude antwoordde niet op tijd.")
+        # Terwijl jij deze kaart invult, vraagt Claude op de achtergrond alvast het voorstel voor de volgende kaart op.
+        try:
+            volgende = K.volgende_onvolledige(overslaan + [nummer])
+            if volgende and f"kb_voorstel_{volgende}" not in st.session_state:
+                scans = K.get_scans(volgende)
+                if all(scans):
+                    kaarten_ui.voorstel_starten(volgende, *scans)
+        except Exception:
+            pass   # alvast ophalen is een extraatje: lukt het niet, dan gebeurt het gewoon bij de volgende kaart
+        soort, voorstel = st.session_state[voorstel_sleutel]
+        if soort == "ok":
+            st.info(voorstel["melding"])
+            beginwaarden = kaarten_ui.voorstel_als_kaart(voorstel)
+        else:
+            st.error(voorstel)
+            if st.button("Opnieuw proberen", key=f"kb_opnieuw_{nummer}"):
+                del st.session_state[voorstel_sleutel]
+                kaarten_ui.voorstel_vergeten(nummer)
+                st.rerun()
+            beginwaarden = None
+        velden, themas, fout = kaarten_ui.velden_formulier(formulier_prefix(), beginwaarden)
         col_a, col_b = st.columns([2, 1])
         if col_a.button("Opslaan en volgende", type="primary", key=f"kb_opslaan_{nummer}"):
             if fout:
@@ -136,6 +166,8 @@ with tab_invullen:
                 except Exception as exc:
                     st.error(f"Opslaan is niet gelukt: {exc}")
                 else:
+                    st.session_state.pop(voorstel_sleutel, None)
+                    kaarten_ui.voorstel_vergeten(nummer)
                     leeg_formulier()
                     st.rerun()
         if col_b.button("Overslaan", key=f"kb_skip_{nummer}"):
