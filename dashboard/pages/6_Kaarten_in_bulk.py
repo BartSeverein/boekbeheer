@@ -14,11 +14,17 @@ import kaarten_db as K
 import kaarten_ui
 from common import current_user_short_name, render_logo, require_login
 
-st.set_page_config(page_title="Kaarten in bulk", page_icon="📦", layout="wide")
+st.set_page_config(page_title="Kaarten in bulk", page_icon="🗃️", layout="wide")
 render_logo(Path(__file__).parent.parent / "assets" / "logo_mail.png")
 require_login()
-st.title("📦 Kaarten in bulk")
+st.title("🗃️ Kaarten in bulk")
 K.toon_tabellen_melding()
+
+def leeg_formulier():
+    """Wist alle velden van het invulformulier, zodat de volgende kaart met een leeg formulier begint."""
+    for sleutel in [k for k in st.session_state if str(k).startswith("bw_")]:
+        del st.session_state[sleutel]
+
 
 tab_upload, tab_invullen = st.tabs(["1. Scans uploaden", "2. Invullen"])
 
@@ -82,7 +88,7 @@ with tab_invullen:
     overslaan = st.session_state.setdefault("kb_overslaan", [])
     st.caption(
         f"Nog in te vullen: **{totaal}** kaarten (kaarten zonder prijs), op volgorde van kaartnummer. "
-        "Provincie, plaats, thema's, uitgever, kleur en prijs blijven staan voor de volgende kaart; titel, jaartal en opmerking worden leeg."
+        "Na elke kaart begint het formulier weer leeg."
     )
     nummer = K.volgende_onvolledige(overslaan)
     if not nummer:
@@ -113,9 +119,9 @@ with tab_invullen:
                 except Exception as exc:
                     st.error(f"Opslaan is niet gelukt: {exc}")
                 else:
-                    for veld in ("titel", "jaar", "opmerking"):
-                        st.session_state.pop(f"bw_{veld}", None)
+                    leeg_formulier()
                     st.rerun()
         if col_b.button("Overslaan", key=f"kb_skip_{nummer}"):
             st.session_state["kb_overslaan"] = overslaan + [nummer]
+            leeg_formulier()
             st.rerun()

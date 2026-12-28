@@ -12,10 +12,10 @@ import kaarten_db as K
 import kaarten_ui
 from common import render_logo, require_login
 
-st.set_page_config(page_title="Kaartdetails", page_icon="🖼️", layout="wide")
+st.set_page_config(page_title="Kaartdetails", page_icon="📷", layout="wide")
 render_logo(Path(__file__).parent.parent / "assets" / "logo_mail.png")
 require_login()
-st.title("🖼️ Kaartdetails")
+st.title("📷 Kaartdetails")
 K.toon_tabellen_melding()
 
 totaal = K.aantal_kaarten()
