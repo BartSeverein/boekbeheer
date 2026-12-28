@@ -20,38 +20,64 @@ def _connect():
     return _dict_connect()
 
 
+def _gedeelde_conn():
+    """
+    Eén verbinding per browsersessie, die tussen de herlaadrondes van Streamlit open blijft. Elke vraag met een nieuwe verbinding
+    kost een kwart tot een halve seconde (opbouw, TLS); met zes of acht vragen per klik is dat wat je als traagheid merkt.
+    Autocommit: elke opdracht staat op zichzelf. Meerdelige wijzigingen (opslaan van een kaart) gebruiken een eigen verbinding.
+    """
+    conn = st.session_state.get("_kaarten_conn")
+    if conn is None or conn.closed:
+        conn = _connect()
+        conn.autocommit = True
+        st.session_state["_kaarten_conn"] = conn
+    return conn
+
+
+def _met_gedeelde_conn(actie):
+    """Voert actie(cursor) uit op de gedeelde verbinding; is die intussen verbroken (stil gelegen), dan eenmaal opnieuw verbinden."""
+    import psycopg2
+    for poging in (1, 2):
+        conn = _gedeelde_conn()
+        try:
+            with conn.cursor() as cur:
+                return actie(cur)
+        except (psycopg2.OperationalError, psycopg2.InterfaceError):
+            st.session_state.pop("_kaarten_conn", None)
+            try:
+                conn.close()
+            except Exception:
+                pass
+            if poging == 2:
+                raise
+
+
 def _query(sql, params=None):
-    conn = _connect()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(sql, params or {})
-            return cur.fetchall()
-    finally:
-        conn.close()
+    def actie(cur):
+        cur.execute(sql, params or {})
+        return cur.fetchall()
+    return _met_gedeelde_conn(actie)
 
 
 def _execute(sql, params=None):
     """Voert één schrijfopdracht uit. Geeft het aantal geraakte rijen terug."""
-    conn = _connect()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(sql, params or {})
-            n = cur.rowcount
-        conn.commit()
-        return n
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+    def actie(cur):
+        cur.execute(sql, params or {})
+        return cur.rowcount
+    return _met_gedeelde_conn(actie)
 
 
 def tabellen_aanwezig():
     """False zolang kaarten_1_tabellen.sql nog niet is uitgevoerd."""
+    if st.session_state.get("_kaarten_tabellen_ok"):
+        return True
     try:
-        return bool(_query("SELECT to_regclass('public.kaarten') AS t")[0]["t"])
+        ok = bool(_query("SELECT to_regclass('public.kaarten') AS t")[0]["t"])
     except Exception:
         return False
+    if ok:
+        st.session_state["_kaarten_tabellen_ok"] = True
+    return ok
 
 
 def toon_tabellen_melding():
@@ -93,6 +119,12 @@ def get_uitgevers():
     """[(id, label)] alfabetisch, label = 'Naam; Plaats' (zoals in je eigen lijst)."""
     rows = _query("SELECT id, naam, plaats FROM kaart_uitgevers ORDER BY lower(naam), lower(plaats)")
     return [(r["id"], uitgever_label(r["naam"], r["plaats"])) for r in rows]
+
+
+def _wis_kaartcache():
+    """Na elke wijziging aan kaarten: de getoonde scans en het aantal kaarten opnieuw ophalen."""
+    get_scans.clear()
+    aantal_kaarten.clear()
 
 
 def clear_lijsten():
@@ -247,6 +279,7 @@ def maak_kaart(kaartnummer, velden, themas, voorkant, achterkant, door):
         raise
     finally:
         conn.close()
+    _wis_kaartcache()
 
 
 def wijzig_kaart(kaartnummer, velden, themas, voorkant=None, achterkant=None):
@@ -271,10 +304,13 @@ def wijzig_kaart(kaartnummer, velden, themas, voorkant=None, achterkant=None):
         raise
     finally:
         conn.close()
+    _wis_kaartcache()
 
 
 def verwijder_kaart(kaartnummer):
-    return _execute("DELETE FROM kaarten WHERE kaartnummer = %(n)s", {"n": kaartnummer})
+    n = _execute("DELETE FROM kaarten WHERE kaartnummer = %(n)s", {"n": kaartnummer})
+    _wis_kaartcache()
+    return n
 
 
 def zoek_kaarten(tekst="", provincie=None, plaats_id=None, thema=None, alleen_voorraad=False, limiet=200):
@@ -305,19 +341,36 @@ def zoek_kaarten(tekst="", provincie=None, plaats_id=None, thema=None, alleen_vo
     )
 
 
-def get_kaart(kaartnummer):
-    rows = _query("SELECT * FROM kaarten WHERE kaartnummer = %(n)s", {"n": kaartnummer})
+@st.cache_data(ttl=900, show_spinner=False, max_entries=12)
+def get_scans(kaartnummer):
+    """(voorkant, achterkant) als bytes. In de cache: de scans zijn ongeveer 0,5 MB, die haal je niet bij elke klik opnieuw op."""
+    rows = _query("SELECT voorkant, achterkant FROM kaarten WHERE kaartnummer = %(n)s", {"n": kaartnummer})
+    if not rows:
+        return None, None
+    return (bytes(rows[0]["voorkant"]) if rows[0]["voorkant"] is not None else None,
+            bytes(rows[0]["achterkant"]) if rows[0]["achterkant"] is not None else None)
+
+
+def get_kaart(kaartnummer, met_scans=True):
+    rows = _query(
+        """
+        SELECT kaartnummer, titel, provincie, plaats_id, uitgever_id, periode, jaar_uitgave, beschreven, gelopen, stempeldoordruk,
+               kleur, prijs, amount, locatie, opmerking, created_by, created_at
+        FROM kaarten WHERE kaartnummer = %(n)s
+        """,
+        {"n": kaartnummer},
+    )
     if not rows:
         return None
     kaart = dict(rows[0])
     kaart["themas"] = [r["thema"] for r in _query(
         "SELECT thema FROM kaart_thema_koppeling WHERE kaartnummer = %(n)s ORDER BY is_hoofd DESC, thema", {"n": kaartnummer})]
-    for veld in ("voorkant", "achterkant"):
-        if kaart.get(veld) is not None:
-            kaart[veld] = bytes(kaart[veld])
+    if met_scans:
+        kaart["voorkant"], kaart["achterkant"] = get_scans(kaartnummer)
     return kaart
 
 
+@st.cache_data(ttl=60, show_spinner=False)
 def aantal_kaarten():
     return _query("SELECT count(*) AS n, COALESCE(sum(amount), 0) AS voorraad FROM kaarten")[0]
 
@@ -492,6 +545,7 @@ def maak_kaart_concept(kaartnummer, voorkant, achterkant, door):
         """,
         {"n": kaartnummer, "v": voorkant, "a": achterkant, "d": door},
     )
+    aantal_kaarten.clear()
     return bool(n)
 
 

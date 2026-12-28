@@ -255,12 +255,17 @@ def require_login():
 
     if st.session_state.get("user"):
         user = st.session_state["user"]
-        update_last_seen(user["short_name"])
+        # 'Laatst gezien' en 'Ook ingelogd' hoeven niet bij elke klik: elke databasevraag kost een nieuwe verbinding (een kwart tot een
+        # halve seconde). Eens per minuut is genoeg, want 'actief' betekent hier de laatste vijf minuten.
+        if time.time() - st.session_state.get("_gezien_om", 0) > 60:
+            update_last_seen(user["short_name"])
+            st.session_state["_actief_anderen"] = get_active_users(user["short_name"])
+            st.session_state["_gezien_om"] = time.time()
         if st.session_state.pop("_zet_cookie", False):
             _write_cookie_js(_make_auth_token(user), AUTH_COOKIE_DAYS * 86400)
         with st.sidebar:
             st.caption(t("Ingelogd als **{0}**", user['full_name']))
-            other_active = get_active_users(user["short_name"])
+            other_active = st.session_state.get("_actief_anderen") or []
             if other_active:
                 st.caption(t("Ook ingelogd: {0}", _join_dutch_list(other_active)))
             if st.button(t("Uitloggen"), key="logout_button"):
