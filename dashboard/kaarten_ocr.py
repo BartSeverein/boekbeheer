@@ -47,6 +47,20 @@ def _lees_json(tekst):
     return None
 
 
+_KLEIN = {"aan", "bij", "de", "den", "der", "het", "in", "op", "ten", "ter", "van", "te", "en", "'t", "'s"}
+
+
+def _plaatsnaam_hoofdletters(naam):
+    """FRANEKER en dalfsen worden Franeker en Dalfsen; 'aan den Rijn' houdt kleine woordjes (behalve vooraan), een naam met al
+    een mengsel van hoofd- en kleine letters (Den Haag, IJsselmuiden) blijft zoals Claude hem schreef, met alleen de eerste letter groot."""
+    if naam.isupper() or naam.islower():
+        delen = naam.lower().split(" ")
+        naam = " ".join(
+            (d if (i > 0 and d in _KLEIN) else "-".join((x[:2].upper() + x[2:]) if x.startswith("ij") else (x[:1].upper() + x[1:]) for x in d.split("-")))
+            for i, d in enumerate(delen))
+    return (naam[:2].upper() + naam[2:]) if naam.startswith("ij") else (naam[:1].upper() + naam[1:])
+
+
 def lees_voorkant(jpeg, provincies, themas=(), achterkant=None, perioden=(), sleutel=None):
     """
     jpeg = de voorkant als JPEG-bytes (liefst al verkleind); achterkant = de achterkant op dezelfde manier, of None. Geeft een dict terug met de sleutels
@@ -136,7 +150,7 @@ def lees_voorkant(jpeg, provincies, themas=(), achterkant=None, perioden=(), sle
         if o.isupper():
             o = o.title()   # HOOGSTRAAT -> Hoogstraat (kapitalen zijn nooit de bedoeling)
         resultaat["onderschrift"] = o[0].upper() + o[1:]   # in ieder geval de eerste letter een hoofdletter
-    if resultaat["plaats"] and resultaat["plaats"].isupper():
-        resultaat["plaats"] = resultaat["plaats"].title()   # FRANEKER -> Franeker
+    if resultaat["plaats"]:
+        resultaat["plaats"] = _plaatsnaam_hoofdletters(resultaat["plaats"])
     resultaat["provincie"] = next((p for p in provincies if resultaat["provincie"] and p.lower() == resultaat["provincie"].lower()), None)
     return resultaat

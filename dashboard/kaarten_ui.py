@@ -61,7 +61,7 @@ def voorstel_uit_res(res, jaar_ingevuld=False):
     if plaats and (not titel or plaats.lower() not in titel.lower()):
         titel = f"{plaats}, {titel}" if titel else plaats   # zelfde vorm als het voorbeeld in het formulier: Ede, Hoogstraat
     if titel:
-        v["titel"] = titel
+        v["titel"] = titel[:1].upper() + titel[1:]   # de titel begint altijd met een hoofdletter
 
     # Provincie: staat de plaats al in je lijst, dan telt die provincie; staat de naam in meer provincies, dan wint de keuze van Claude
     # als die daar bij hoort. Is de plaats nieuw, dan is de gok van Claude het voorstel.
