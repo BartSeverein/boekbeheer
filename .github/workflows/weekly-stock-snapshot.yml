@@ -1,8 +1,8 @@
-name: Wekelijkse voorraadmeting (voor de grafieken op Home)
+name: Maandelijkse voorraadmeting (voor de grafieken op Home)
 
 # Legt vast hoeveel titels en exemplaren er actief in de verkoop zijn en hoeveel daarvan ook op Bol staan.
-# Timing via cron-job.org: in de nacht van zondag op maandag (bijvoorbeeld zondag 23:55 of maandag 00:05, Nederlandse tijd).
-# Handmatig starten mag ook: dat voegt een meting toe met de datum van vandaag.
+# Timing via cron-job.org: elke maand op de 1e om 00:05 (Nederlandse tijd). De meting telt dan als de laatste dag van de maand ervoor.
+# Handmatig starten mag ook: dat voegt een meting toe met de datum van vandaag (en op de 1e: van gisteren).
 on:
   workflow_dispatch:
     inputs:
@@ -30,7 +30,7 @@ jobs:
         run: python main.py weekly-stock-snapshot
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-          BOEKWINKELTJES_ENV: ${{ secrets.BOEKWINKELTJES_ENV }}
+          BOEKWINKELTJES_ENV: ${{ vars.BOEKWINKELTJES_ENV }}
           BOEKWINKELTJES_API_KEY_SANDBOX: ${{ secrets.BOEKWINKELTJES_API_KEY_SANDBOX }}
           BOEKWINKELTJES_API_KEY_LIVE: ${{ secrets.BOEKWINKELTJES_API_KEY_LIVE }}
           TRIGGER_SOURCE: ${{ github.event.inputs.trigger_source }}

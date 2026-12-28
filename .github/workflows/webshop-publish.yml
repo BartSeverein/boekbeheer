@@ -52,16 +52,16 @@ jobs:
         run: python main.py webshop-publish "${{ github.event.inputs.modus }}" "${{ github.event.inputs.echt_uitvoeren }}" "${{ github.event.inputs.max_minuten }}"
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-          BOEKWINKELTJES_ENV: ${{ secrets.BOEKWINKELTJES_ENV }}
+          BOEKWINKELTJES_ENV: ${{ vars.BOEKWINKELTJES_ENV }}
           BOEKWINKELTJES_API_KEY_SANDBOX: ${{ secrets.BOEKWINKELTJES_API_KEY_SANDBOX }}
           BOEKWINKELTJES_API_KEY_LIVE: ${{ secrets.BOEKWINKELTJES_API_KEY_LIVE }}
           WEBSHOP_SFTP_HOST: ${{ secrets.WEBSHOP_SFTP_HOST }}
-          WEBSHOP_SFTP_PORT: ${{ secrets.WEBSHOP_SFTP_PORT }}
+          WEBSHOP_SFTP_PORT: ${{ vars.WEBSHOP_SFTP_PORT }}
           WEBSHOP_SFTP_USER: ${{ secrets.WEBSHOP_SFTP_USER }}
           WEBSHOP_SFTP_PASS: ${{ secrets.WEBSHOP_SFTP_PASS }}
           WEBSHOP_SFTP_KEY: ${{ secrets.WEBSHOP_SFTP_KEY }}
           WEBSHOP_SFTP_DEBUG: ${{ vars.WEBSHOP_SFTP_DEBUG }}
-          WEBSHOP_SFTP_WORKERS: ${{ secrets.WEBSHOP_SFTP_WORKERS }}
+          WEBSHOP_SFTP_WORKERS: ${{ vars.WEBSHOP_SFTP_WORKERS }}
           WEBSHOP_SFTP_ROOT: ${{ secrets.WEBSHOP_SFTP_ROOT }}
           WEBSHOP_ALLOW_OVERWRITE: ${{ vars.WEBSHOP_ALLOW_OVERWRITE }}
           WEBSHOP_DATA_KEY: ${{ secrets.WEBSHOP_DATA_KEY }}
@@ -73,30 +73,30 @@ jobs:
           WEBSHOP_OWNER_NAME: ${{ secrets.WEBSHOP_OWNER_NAME }}
           WEBSHOP_ADDRESS: ${{ secrets.WEBSHOP_ADDRESS }}
           WEBSHOP_KVK: ${{ secrets.WEBSHOP_KVK }}
-          WEBSHOP_VAT: ${{ secrets.WEBSHOP_VAT }}
+          WEBSHOP_VAT: ${{ vars.WEBSHOP_VAT }}
           WEBSHOP_IBAN: ${{ secrets.WEBSHOP_IBAN }}
           WEBSHOP_SMTP_HOST: ${{ secrets.WEBSHOP_SMTP_HOST || secrets.SMTP_HOST }}
-          WEBSHOP_SMTP_PORT: ${{ secrets.WEBSHOP_SMTP_PORT || secrets.SMTP_PORT }}
+          WEBSHOP_SMTP_PORT: ${{ vars.WEBSHOP_SMTP_PORT || vars.SMTP_PORT }}
           WEBSHOP_SMTP_USER: ${{ secrets.WEBSHOP_SMTP_USER || secrets.SMTP_USERNAME }}
           WEBSHOP_SMTP_PASS: ${{ secrets.WEBSHOP_SMTP_PASS || secrets.SMTP_PASSWORD }}
           WEBSHOP_SMTP_FROM: ${{ secrets.WEBSHOP_SMTP_FROM }}
           WEBSHOP_INTIME_KEY: ${{ secrets.WEBSHOP_INTIME_KEY }}
           WEBWINKELKEUR_ID: ${{ secrets.WEBWINKELKEUR_ID }}
           WEBWINKELKEUR_CODE: ${{ secrets.WEBWINKELKEUR_CODE }}
-          WEBWINKELKEUR_DELAY: ${{ secrets.WEBWINKELKEUR_DELAY }}
+          WEBWINKELKEUR_DELAY: ${{ vars.WEBWINKELKEUR_DELAY }}
           WEBSHOP_PHONE: ${{ secrets.WEBSHOP_PHONE }}
-          WEBSHOP_DEFAULT_SHIPPING_CENTS: ${{ secrets.WEBSHOP_DEFAULT_SHIPPING_CENTS }}
-          WEBSHOP_EXTRA_PER_BOOK_CENTS: ${{ secrets.WEBSHOP_EXTRA_PER_BOOK_CENTS }}
-          WEBSHOP_FREE_SHIPPING_FROM_CENTS: ${{ secrets.WEBSHOP_FREE_SHIPPING_FROM_CENTS }}
-          WEBSHOP_COUNTRIES: ${{ secrets.WEBSHOP_COUNTRIES }}
-          WEBSHOP_COUNTRY_SURCHARGE: ${{ secrets.WEBSHOP_COUNTRY_SURCHARGE }}
-          WEBSHOP_SHIPPING_RATES: ${{ secrets.WEBSHOP_SHIPPING_RATES }}
-          WEBSHOP_SMALL_MAX_CENTS: ${{ secrets.WEBSHOP_SMALL_MAX_CENTS }}
+          WEBSHOP_DEFAULT_SHIPPING_CENTS: ${{ vars.WEBSHOP_DEFAULT_SHIPPING_CENTS }}
+          WEBSHOP_EXTRA_PER_BOOK_CENTS: ${{ vars.WEBSHOP_EXTRA_PER_BOOK_CENTS }}
+          WEBSHOP_FREE_SHIPPING_FROM_CENTS: ${{ vars.WEBSHOP_FREE_SHIPPING_FROM_CENTS }}
+          WEBSHOP_COUNTRIES: ${{ vars.WEBSHOP_COUNTRIES }}
+          WEBSHOP_COUNTRY_SURCHARGE: ${{ vars.WEBSHOP_COUNTRY_SURCHARGE }}
+          WEBSHOP_SHIPPING_RATES: ${{ vars.WEBSHOP_SHIPPING_RATES }}
+          WEBSHOP_SMALL_MAX_CENTS: ${{ vars.WEBSHOP_SMALL_MAX_CENTS }}
           WEBSHOP_COPYRIGHT_NAME: ${{ secrets.WEBSHOP_COPYRIGHT_NAME }}
-          WEBSHOP_LANGS: ${{ secrets.WEBSHOP_LANGS }}
+          WEBSHOP_LANGS: ${{ vars.WEBSHOP_LANGS }}
           WEBSHOP_DEEPL_KEY: ${{ secrets.WEBSHOP_DEEPL_KEY }}
-          WEBSHOP_DEEPL_MAX_CHARS: ${{ secrets.WEBSHOP_DEEPL_MAX_CHARS }}
-          WEBSHOP_DEEPL_TOTAL_CHARS: ${{ secrets.WEBSHOP_DEEPL_TOTAL_CHARS }}
+          WEBSHOP_DEEPL_MAX_CHARS: ${{ vars.WEBSHOP_DEEPL_MAX_CHARS }}
+          WEBSHOP_DEEPL_TOTAL_CHARS: ${{ vars.WEBSHOP_DEEPL_TOTAL_CHARS }}
           WEBSHOP_TRANSLATE_BOOKS: ${{ vars.WEBSHOP_TRANSLATE_BOOKS }}
           WEBSHOP_TRANSLATE_SHORT: ${{ vars.WEBSHOP_TRANSLATE_SHORT }}
           TRIGGER_SOURCE: ${{ github.event.inputs.trigger_source }}

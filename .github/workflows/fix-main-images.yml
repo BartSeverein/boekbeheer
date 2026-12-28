@@ -48,7 +48,7 @@ jobs:
           OVERSLAAN: ${{ github.event.inputs.overslaan }}
           ALLEEN: ${{ github.event.inputs.alleen }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-          BOEKWINKELTJES_ENV: ${{ secrets.BOEKWINKELTJES_ENV }}
+          BOEKWINKELTJES_ENV: ${{ vars.BOEKWINKELTJES_ENV }}
           BOEKWINKELTJES_API_KEY_SANDBOX: ${{ secrets.BOEKWINKELTJES_API_KEY_SANDBOX }}
           BOEKWINKELTJES_API_KEY_LIVE: ${{ secrets.BOEKWINKELTJES_API_KEY_LIVE }}
           BOEKWINKELTJES_USERNAME: ${{ secrets.BOEKWINKELTJES_USERNAME }}

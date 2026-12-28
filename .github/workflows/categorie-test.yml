@@ -20,7 +20,7 @@ jobs:
       - name: Categorieën bekijken
         run: python categorie_test.py
         env:
-          BOEKWINKELTJES_ENV: ${{ secrets.BOEKWINKELTJES_ENV }}
+          BOEKWINKELTJES_ENV: ${{ vars.BOEKWINKELTJES_ENV }}
           BOEKWINKELTJES_API_KEY_SANDBOX: ${{ secrets.BOEKWINKELTJES_API_KEY_SANDBOX }}
           BOEKWINKELTJES_API_KEY_LIVE: ${{ secrets.BOEKWINKELTJES_API_KEY_LIVE }}
           PYTHONUNBUFFERED: "1"
