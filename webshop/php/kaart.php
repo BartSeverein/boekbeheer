@@ -7,7 +7,7 @@ require __DIR__ . '/lib.php';
 $want = [];
 foreach (explode(',', (string)($_GET['n'] ?? '')) as $n) {
     $n = trim($n);
-    if (preg_match('/^\d{6}_\d{2,3}$/', $n)) { $want[$n] = true; }
+    if (preg_match('/^\d{6}(_\d{2,3}|\d{2})$/', $n)) { $want[$n] = true; }
 }
 $want = array_slice(array_keys($want), 0, 20);
 if (!$want) { json_out(['ok' => false, 'error' => 'geen kaarten'], 400); }

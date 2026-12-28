@@ -73,10 +73,10 @@ try {
     if ($card_ids) {   // ansichtkaarten: tabel 'cards' van de catalogus
         try {
             $ph = implode(',', array_fill(0, count($card_ids), '?'));
-            $st = $cat->prepare("SELECT id, title, price_cents, ship_cents FROM cards WHERE id IN ($ph)");
+            $st = $cat->prepare("SELECT id, kaartnummer, title, price_cents, ship_cents FROM cards WHERE id IN ($ph)");
             $st->execute($card_ids);
             foreach ($st->fetchAll() as $r) {
-                $books[(int)$r['id']] = ['id' => $r['id'], 'title' => $r['title'], 'author' => 'Ansichtkaart', 'isbn' => '',
+                $books[(int)$r['id']] = ['id' => $r['id'], 'title' => $r['title'], 'author' => 'Ansichtkaart', 'isbn' => $r['kaartnummer'],
                     'price_cents' => $r['price_cents'], 'ship_cents' => $r['ship_cents'], 'big' => 0, 'location' => ''];
             }
         } catch (Throwable $e) {}
