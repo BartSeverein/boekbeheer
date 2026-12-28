@@ -11,17 +11,18 @@ import re
 # Een kaart krijgt een getal als id, zodat hij door dezelfde winkelwagen, reservering en bestelling kan als een boek.
 # Boeken hebben id's onder deze grens; kaart 260112_01 wordt 1_000_000_000 + 260112 * 1000 + 1.
 CARD_ID_BASE = 1_000_000_000
-_KAARTNUMMER = re.compile(r"^(\d{6})_(\d{2,3})$")
+# 260112_01 of 260112_001, en de oudere schrijfwijze zonder streepje: 25123001 (6 cijfers datum + 2 cijfers volgnummer).
+_KAARTNUMMER = re.compile(r"^(\d{6})(?:_(\d{2,3})|(\d{2}))$")
 
 
 def kaart_id(kaartnummer):
     """Numeriek id van een kaartnummer (YYMMDD_NN of YYMMDD_NNN), of None als het nummer niet in dat patroon past."""
     m = _KAARTNUMMER.match((kaartnummer or "").strip())
-    return CARD_ID_BASE + int(m.group(1)) * 1000 + int(m.group(2)) if m else None
+    return CARD_ID_BASE + int(m.group(1)) * 1000 + int(m.group(2) or m.group(3)) if m else None
 
 
 def kaartnummer_uit_id(card_id):
-    """Omgekeerde van kaart_id; None als het geen kaart-id is."""
+    """Omgekeerde van kaart_id (in de vorm 260112_01; een kaart met het oudere nummer 25123001 staat in de bestelling met zijn eigen nummer); None als het geen kaart-id is."""
     n = int(card_id) - CARD_ID_BASE
     if n < 0:
         return None

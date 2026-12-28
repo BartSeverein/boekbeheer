@@ -177,7 +177,7 @@ def import_shop_orders(conn, shop_db_path, execute=True, update_book=None, log=p
                     "id": pid, "date": paid, "book_id": None if is_card else line["book_id"], "title": line["title"],
                     "author": CARD_AUTHOR if is_card else line["author"],
                     "price": _unit_price_cents(o, line) / 100, "ship": (o["ship_cents"] / 100) if first else 0,
-                    "ean": kaartnummer_uit_id(line["book_id"]) if is_card else line["isbn"],
+                    "ean": (line["isbn"] or kaartnummer_uit_id(line["book_id"])) if is_card else line["isbn"],
                     "name": o["name"], "email": o["email"], "street": o["street"], "zip": o["postcode"], "city": o["city"],
                     "country": o["country"], "note": ((note + " | ") if note else "") + f"Webshop-bestelling #{o['id']}" + _discount_note(o) +
                     (f" — LET OP: {o['attention']}" if o.get("attention") else ""),
