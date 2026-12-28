@@ -395,6 +395,8 @@ def get_kaart(kaartnummer, met_scans=True):
         """
         SELECT k.kaartnummer, k.titel, k.provincie, k.plaats_id, k.uitgever_id, k.periode, k.jaar_uitgave, k.beschreven, k.gelopen,
                k.stempeldoordruk, k.kleur, k.prijs, k.amount, k.locatie, k.opmerking, k.created_by, k.created_at,
+               (SELECT CASE WHEN COALESCE(u.plaats, '') <> '' THEN u.naam || '; ' || u.plaats ELSE u.naam END
+                FROM kaart_uitgevers u WHERE u.id = k.uitgever_id) AS uitgever_tekst,
                COALESCE((SELECT array_agg(t.thema ORDER BY t.is_hoofd DESC, t.thema) FROM kaart_thema_koppeling t
                          WHERE t.kaartnummer = k.kaartnummer), ARRAY[]::text[]) AS themas
         FROM kaarten k WHERE k.kaartnummer = %(n)s
@@ -413,6 +415,14 @@ def get_kaart(kaartnummer, met_scans=True):
 @st.cache_data(ttl=60, show_spinner=False)
 def aantal_kaarten():
     return _query("SELECT count(*) AS n, COALESCE(sum(amount), 0) AS voorraad FROM kaarten")[0]
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def kaarten_tellingen():
+    """Voor de startpagina: kaarten mét titel (de kaartvoorraad) en kaarten zonder titel (de bulkwachtrij)."""
+    return _query("""SELECT count(*) FILTER (WHERE COALESCE(btrim(titel), '') <> '') AS met_titel,
+                            count(*) FILTER (WHERE COALESCE(btrim(titel), '') = '') AS zonder_titel
+                     FROM kaarten""")[0]
 
 
 # ---------- Plaatsbeheer ----------

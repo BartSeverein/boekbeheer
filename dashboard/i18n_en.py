@@ -33,8 +33,11 @@ MENU_EN = {
 EN.update({
     '📚 Boek- en kaartbeheersysteem': '📚 Book & Postcard Management System',
     'In voorraad': 'In stock',
-    'Unieke titels': 'Unique titles',
-    'Titels totaal': 'Total titles',
+    'Boekvoorraad': 'Book stock',
+    'Kaartvoorraad': 'Postcard stock',
+    'Alle ansichtkaarten met een titel': 'All postcards with a title',
+    'Bulkwachtrij (boek/kaart)': 'Bulk queue (book/card)',
+    'Boektitels totaal': 'Total book titles',
     'Bulkwachtrij (ik/alles)': 'Bulk queue (mine/all)',
     'Vrijgeven (ik)': 'Release (me)',
     'De groene lijn is het streefgetal.': 'The green line is the target.',

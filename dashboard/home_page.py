@@ -177,20 +177,26 @@ amount_mask = books["amount"].fillna(0) > 0 if not books.empty else pd.Series(dt
 visible_books = books[(~queued_mask) & amount_mask] if not books.empty else books
 n_queued = int(queued_mask.sum()) if not books.empty else 0
 
-col1, col2, col_total, col3, col4, col5 = st.columns(6)
-col1.metric(t('In voorraad'), int(visible_books["amount"].fillna(0).sum()) if not visible_books.empty else 0,
+col1, col_total, col_kaart, col3, col4, col5 = st.columns(6)
+col1.metric(t('Boekvoorraad'), int(visible_books["amount"].fillna(0).sum()) if not visible_books.empty else 0,
              help=t('Alle boeken in de database die te koop staan (van sommige titels meerdere)'))
-col2.metric(t('Unieke titels'), len(visible_books), help=t('Alle titels in de database die te koop staan'))
 # Alle titels in de database die al op Boekwinkeltjes staan, dus ook verkochte boeken (voorraad 0); zonder bulkwachtrij en zonder boeken die nog niet op BW staan.
-col_total.metric(t('Titels totaal'), int(((~queued_mask) & (books["id"] > 0)).sum()) if not books.empty else 0,
+col_total.metric(t('Boektitels totaal'), int(((~queued_mask) & (books["id"] > 0)).sum()) if not books.empty else 0,
                  help=t('Alle boeken in de database, ook die verkocht zijn en niet meer op voorraad'))
-# Bulkwachtrij: eerst wat ik zelf heb toegevoegd, dan het totaal (bijv. 20/44).
+# Kaartvoorraad = alle kaarten met een titel; kaarten zonder titel staan nog in de bulkwachtrij.
+try:
+    import kaarten_db as _K
+    _kt = _K.kaarten_tellingen() if _K.tabellen_aanwezig() else {"met_titel": 0, "zonder_titel": 0}
+    _n_kaart, _n_kaart_wacht = int(_kt["met_titel"]), int(_kt["zonder_titel"])
+except Exception:
+    _n_kaart, _n_kaart_wacht = "–", "–"
+col_kaart.metric(t('Kaartvoorraad'), _n_kaart, help=t('Alle ansichtkaarten met een titel'))
+# Bulkwachtrij: alle boeken die nog moeten worden uitgewerkt / alle kaarten zonder titel.
 try:
     _n_queued_mine, _n_queued_total = queued_counts(get_queued_books(), current_user_short_name())
-    _queue_value = f"{_n_queued_mine}/{_n_queued_total}"
 except Exception:
-    _queue_value = f"–/{n_queued}"  # wie wat heeft toegevoegd kon niet worden opgehaald; het totaal klopt wel
-col3.metric(t('Bulkwachtrij (ik/alles)'), _queue_value)
+    _n_queued_total = n_queued
+col3.metric(t('Bulkwachtrij (boek/kaart)'), f"{_n_queued_total}/{_n_kaart_wacht}")
 
 if can_see_finance:
     # Boeken die gebruikers hebben ingevoerd en gecontroleerd, en nu wachten op vrijgave door de beheerder.
