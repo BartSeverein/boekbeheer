@@ -92,7 +92,7 @@ nav.lang a[aria-current]{font-weight:700;color:var(--fg)}
 
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .aboutme{margin-top:2rem;max-width:46rem}
-.xsell{margin:1.2rem 0;padding:.2rem 1rem;background:#f2f8f2;border-left:4px solid #6fc16f;border-radius:4px}
+.xsell{margin:1.2rem 0;padding:.2rem 1rem;background:var(--card);border-left:4px solid var(--acc);border-radius:4px}
 .sbtn,.sclose{display:none}
 header .cn{color:var(--mut);font-weight:600}
 @media(max-width:640px){
