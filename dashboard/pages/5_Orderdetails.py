@@ -9,6 +9,7 @@ import psycopg2
 import streamlit as st
 from pathlib import Path
 
+import kaarten_db as K
 from common import get_db_url, load_books, load_orders, get_all_image_urls, format_price, format_order_status, format_payment_status, format_datetime_nl, format_order_datetime, format_isbn, render_logo, require_login, na, _get_secret
 
 
@@ -244,10 +245,21 @@ else:
         st.markdown(f"## {o['book_title']}")
 
         image_urls = get_all_image_urls(o["book_id"]) if pd.notna(o["book_id"]) else []
+        _is_kaart = _s(o.get("book_author")) == "Ansichtkaart"   # webshop-order voor een ansichtkaart (kaartnummer staat in book_ean)
 
         image_col, info_col1, info_col2 = st.columns([1, 1, 1])
         with image_col:
-            if image_urls:
+            if _is_kaart:
+                _voorkant = None
+                try:
+                    _voorkant = K.get_scans(_s(o["book_ean"]))[0]
+                except Exception:
+                    pass
+                if _voorkant:
+                    st.image(K.verklein_scan(_voorkant, 640), width=320)
+                else:
+                    st.caption("De kaart staat niet meer in de database (kaarten met voorraad 0 worden na drie weken opgeruimd).")
+            elif image_urls:
                 st.markdown(
                     f'<img src="{image_urls[0]}" style="height:320px; width:auto; max-width:100%; object-fit:contain;" />',
                     unsafe_allow_html=True,
@@ -264,11 +276,11 @@ else:
                 if not _m.empty and pd.notna(_m.iloc[0]["author"]):
                     _author = _m.iloc[0]["author"]
             st.markdown(f"**Auteur:** {na(_author)}")
-            st.markdown(f"**ISBN:** {format_isbn(o['book_ean'])}")
+            st.markdown(f"**{'Kaartnummer' if _is_kaart else 'ISBN'}:** {format_isbn(o['book_ean'])}")
             _loc = books.loc[books["id"] == o["book_id"], "location"] if pd.notna(o["book_id"]) and "location" in books.columns else []
             _loc = _s(_loc.iloc[0]) if len(_loc) else ""
             st.markdown(f"**Locatie:** {_loc or '–'}")
-            st.markdown(f"**Prijs boek:** €{format_price(o['book_price'])}")
+            st.markdown(f"**{'Prijs kaart' if _is_kaart else 'Prijs boek'}:** €{format_price(o['book_price'])}")
             st.markdown(f"**Verzendkosten:** €{format_price(o['book_shipping_cost'])}")
             st.markdown(f"**Totaal (omzet):** €{format_price(o['revenue'])}")
         with info_col2:
@@ -304,7 +316,8 @@ else:
         st.write(f"{_s(o['buyer_zip_code'])} {_s(o['buyer_city'])}".strip() or "—")
         st.write(_s(o["buyer_country"]) or "—")
 
-        st.caption(f"Laatst gesynchroniseerd met Boekwinkeltjes: {format_datetime_nl(o['last_synced_at'])}")
+        if not _is_kaart:
+            st.caption(f"Laatst gesynchroniseerd met Boekwinkeltjes: {format_datetime_nl(o['last_synced_at'])}")
 
 
 # ---------- Picklist onderaan de pagina, onder de orderdetails ----------
@@ -315,17 +328,17 @@ if st.session_state.get("pick_filter_on"):
     _since = _dt.datetime.combine(st.session_state.get("pick_since_date") or _dt.date.today(),
                                   st.session_state.get("pick_since_time") or _dt.time(0, 0))
 _pick = _picklist_rows(orders, books, _since)
-with st.expander(f"📋 Picklist ({len(_pick)} {'boek' if len(_pick) == 1 else 'boeken'} te verzenden)", expanded=False):
+with st.expander(f"📋 Picklist ({len(_pick)} {'item' if len(_pick) == 1 else 'items'} te verzenden)", expanded=False):
     _f1, _f2, _f3 = st.columns([2, 1, 1])
     _f1.checkbox("Alleen orders na een bepaalde datum en tijd", key="pick_filter_on")
     if st.session_state.get("pick_filter_on"):
         _f2.date_input("Datum", value=_dt.date.today(), key="pick_since_date", format="DD-MM-YYYY")
         _f3.time_input("Tijd", value=_dt.time(0, 0), key="pick_since_time", step=300)
     if not _pick:
-        st.info("Geen boeken te verzenden met dit filter." if _since else "Er is niets te verzenden: alle bestelde boeken zijn verstuurd.")
+        st.info("Geen items te verzenden met dit filter." if _since else "Er is niets te verzenden: alle bestelde items zijn verstuurd.")
     else:
         _now = _dt.datetime.now(ZoneInfo("Europe/Amsterdam"))
-        _heading = f"{_now:%d-%m-%Y %H:%M} · {len(_pick)} {'boek' if len(_pick) == 1 else 'boeken'}" + (f" · orders na {_since:%d-%m-%Y %H:%M}" if _since else "")
+        _heading = f"{_now:%d-%m-%Y %H:%M} · {len(_pick)} {'item' if len(_pick) == 1 else 'items'}" + (f" · orders na {_since:%d-%m-%Y %H:%M}" if _since else "")
         st.dataframe(pd.DataFrame(_pick, columns=["Locatie", "Titel", "Auteur", "Shop"]), hide_index=True, width="stretch")
         _png = _picklist_png(_pick, _heading)
         _name = f"picklist_{_now:%Y-%m-%d_%H%M}.png"
