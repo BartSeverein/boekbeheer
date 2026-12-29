@@ -494,6 +494,14 @@ function sync_payment($order) {
 }
 
 // mailed is een bitmasker: 1 = klantmail verzonden, 2 = eigenaarmail verzonden. Alleen een gelukte verzending telt.
+// 'boek', 'kaart' of 'boek- en kaart' (voor in het onderwerp van de eigenaarsmail): ansichtkaarten herken je aan hun id (vanaf CARD_ID_BASE).
+function order_soort($lines) {
+    $kaart = false; $boek = false;
+    foreach ($lines as $l) { if (is_card_id($l['book_id'])) { $kaart = true; } else { $boek = true; } }
+    if ($kaart && $boek) { return 'boek- en kaart'; }
+    return $kaart ? 'kaart' : 'boek';
+}
+
 function deliver_order_mails($order, $lines, $attention) {
     $db = db_shop();
     $mailed = (int)$order['mailed'];
@@ -505,7 +513,8 @@ function deliver_order_mails($order, $lines, $attention) {
     if (!($mailed & 2)) {
         // De eigenaar krijgt de bestelling altijd in het Nederlands, met de taal van de klant erbij.
         $att = $attention ?: ($order['attention'] ? [$order['attention']] : []);
-        $ok = send_mail(cfg()['email'], 'Nieuwe bestelling #' . $order['id'] . ($att ? ' — LET OP' : ''),
+        $soort = order_soort($lines);
+        $ok = send_mail(cfg()['email'], 'Nieuwe ' . $soort . 'bestelling #' . $order['id'] . ($att ? ' — LET OP' : ''),
             owner_mail_text($order, $lines) . "\nE-mail klant: " . $order['email'] . "\nTaal klant: " . strtoupper($olang) . "\n"
             . ($att ? "\nLET OP: " . implode('; ', $att) . "\n" : ''));
         if ($ok) { $mailed |= 2; }
