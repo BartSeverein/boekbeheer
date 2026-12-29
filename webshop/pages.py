@@ -584,7 +584,7 @@ class Site:
 
     def thanks_page(self):
         body = (f'<h1>{esc(self.t("p_order"))}</h1><p id="thanks" role="status">{esc(self.t("js_wait"))}</p>'
-                f'<p><a href="{self.L("/")}" class="il">{icon("back")}{esc(self.t("p_keep_shopping"))}</a></p>')
+                f'<div id="morebtns"></div><noscript><p><a href="{self.L("/")}" class="il">{icon("back")}{esc(self.t("p_keep_shopping"))}</a></p></noscript>')
         return self.layout(title=self.t("p_order"), desc=self.t("p_order_desc"), path="/bedankt/", body=body, robots="noindex,nofollow")
 
     def content_page(self, title, path, inner):
