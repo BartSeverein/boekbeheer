@@ -165,7 +165,10 @@
       if (FREE && LANG === 'nl') cartEl.appendChild(h('p', { class: 'small', text: t.sub >= FREE ? T.free_got : fmt(T.free_left, { amount: eur(FREE - t.sub) }) }));
       if (Object.keys(RT).length > 1) cartEl.appendChild(h('p', { class: 'small', text: T.abroad }));
       cartEl.appendChild(h('p', { class: 'price', text: T.total + ': ' + eur(t.total) }));
-      cartEl.appendChild(h('a', { class: 'btn', href: P.checkout || '/afrekenen/', text: T.checkout }));
+      var kn = [h('a', { class: 'btn', href: P.checkout || '/afrekenen/', text: T.checkout }),
+        h('a', { class: 'btn sec', href: P.home || '/', text: T.more_books })];
+      if (KB && LANG === 'nl') kn.push(h('a', { class: 'btn sec', href: KB + '/', text: T.more_cards }));
+      cartEl.appendChild(h('div', { class: 'cbtns' }, kn[0], kn[1], kn[2] || null));
     };
     drawCart();
     // Kaarten van kaarten.severein.nl: ?kaarten=260112_01,260112_02 -> prijs en voorraad bij de server opvragen en in de winkelwagen zetten.
