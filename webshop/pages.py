@@ -222,7 +222,7 @@ class Site:
             f'<a href="{self.L("/klachten/")}" class="il">{icon("gauge_low")}{esc(self.t("p_complaints"))}</a>'
             f'<a href="{self.L("/privacy/")}" class="il">{icon("privacy")}{esc(self.t("p_privacy"))}</a>'
             + f'<a href="{self.L("/contact/")}" class="il">{icon("account_details")}{esc(self.t("p_contact"))}</a>'
-            + f'<span class="il">{icon("copyright")}2001-{cfg["year"]}, {esc(cfg["copyright_name"])}</span>'
+            + f'<span class="il">{icon("copyright")}2001-{max(2027, cfg["year"])}, Severein</span>'
             + wwk_widget
             + "</footer>"
         )
