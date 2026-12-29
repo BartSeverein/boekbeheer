@@ -789,6 +789,9 @@ st.divider()
 PLATFORM_COLORS = {"Boekwinkeltjes": "#F5C518", "Bol": "#0068C9", "Webshop": "#8E5BD9"}
 # In de omzetgrafiek staan de ansichtkaarten van de webshop apart (orders met auteur 'Ansichtkaart', zie webshop/orders.py).
 REVENUE_COLORS = {**PLATFORM_COLORS, "Kaarten": "#C9A7F0"}
+# Namen in de legenda van de omzet- en verkoopgrafiek
+LEGENDA_NAAM = {"Webshop": "Webshop, boeken", "Kaarten": "Webshop, kaarten"}
+LEGENDA_KLEUREN = {LEGENDA_NAAM.get(k, k): v for k, v in REVENUE_COLORS.items()}
 # Orders die niet tot omzet leiden: geannuleerd, geen reactie, niet te vinden, retour.
 NO_REVENUE_STATUSES = {"CANCELLED", "CANCELLATION_REQUESTED", "no_response", "sold_or_unavailable", "return_received"}
 
@@ -827,10 +830,10 @@ def _gross_revenue_chart(orders_df, history=None, months=12):
         for platform in REVENUE_COLORS:
             value = round(sums.get((period, platform), 0.0))
             total += value
-            long_rows.append({"maand": label, "platform": platform, "omzet": value, "label": "€ " + _nl_number(value) if value else ""})
+            long_rows.append({"maand": label, "platform": LEGENDA_NAAM.get(platform, platform), "omzet": value, "label": "€ " + _nl_number(value) if value else ""})
         totals.append(total)
     fig = px.bar(pd.DataFrame(long_rows), x="maand", y="omzet", color="platform", text="label",
-                 category_orders={"maand": labels, "platform": list(REVENUE_COLORS)}, color_discrete_map=REVENUE_COLORS)
+                 category_orders={"maand": labels, "platform": list(LEGENDA_KLEUREN)}, color_discrete_map=LEGENDA_KLEUREN)
     fig.update_traces(texttemplate="%{text}", hovertemplate="%{x}<br>%{fullData.name}: %{text}<extra></extra>")
     # Legenda van onder naar boven in dezelfde volgorde als de blokken in de staaf (Boekwinkeltjes onderaan, Kaarten bovenaan).
     fig.update_layout(barmode="stack", xaxis_title=None, yaxis_title=t("bruto omzet (€)"), legend_title_text=None, separators=",.",
@@ -866,9 +869,9 @@ def _daily_sales_chart(orders_df, days=180, history=None):
             pl = {"BW": "Boekwinkeltjes", "Bol": "Bol", "Webshop": "Webshop"}.get(h.platform)
             if pl:
                 counts[(pd.Timestamp(h.day), pl)] = int(h.quantity)
-    rows = [{"dag": d, "platform": pl, "aantal": int(counts.get((d, pl), 0))} for d in all_days for pl in REVENUE_COLORS]
+    rows = [{"dag": d, "platform": LEGENDA_NAAM.get(pl, pl), "aantal": int(counts.get((d, pl), 0))} for d in all_days for pl in REVENUE_COLORS]
     fig = px.bar(pd.DataFrame(rows), x="dag", y="aantal", color="platform",
-                 category_orders={"platform": list(REVENUE_COLORS)}, color_discrete_map=REVENUE_COLORS)
+                 category_orders={"platform": list(LEGENDA_KLEUREN)}, color_discrete_map=LEGENDA_KLEUREN)
     fig.update_traces(hovertemplate="%{x|%d-%m-%Y}<br>%{fullData.name}: %{y}<extra></extra>")
     fig.update_layout(barmode="stack", xaxis_title=None, yaxis_title=t("verkochte boeken en kaarten per dag"), legend_title_text=None,
                       legend=dict(traceorder="reversed"), bargap=0.15)
