@@ -628,8 +628,8 @@ def maak_cfg():
         "verzending": euro(float(verzending)),
         "css": css_naam, "js": js_naam, "css_tekst": css,
         "naam": os.environ.get("WEBSHOP_NAME") or "Severein",
-        "copyright": os.environ.get("WEBSHOP_COPYRIGHT_NAME") or "Severein Services",
-        "jaar": __import__("datetime").date.today().year,
+        "copyright": "Severein",
+        "jaar": max(2027, __import__("datetime").date.today().year),   # alvast 2027 in de footer
         "wwk_id": (os.environ.get("WEBWINKELKEUR_ID") or "").strip(),
         "promo": promo,
     }
