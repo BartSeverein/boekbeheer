@@ -501,7 +501,7 @@ def indexpagina(kaarten, perioden, provincies, cfg):
 {over_mij(cfg)}"""
     script = f"<script>window.KAARTEN_DATA={json_in_script(data)};</script>\n"
     return pagina("Oude ansichtkaarten | Severein",
-                  "Oude ansichtkaarten van Nederland: stads- en dorpsgezichten, klederdracht en meer, met voor- en achterkant.",
+                  "Stads- en dorpsgezichten, klederdrachten, kerken, spoor- en tramwegen en nog veel meer: echte oude ansichtkaarten",
                   "/", body, cfg, extra_script=script)
 
 
