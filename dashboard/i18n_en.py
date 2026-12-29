@@ -145,6 +145,7 @@ EN.update({
 EN.update({
     '📑 Nieuw boek toevoegen': '📑 Add new book',
     'ISBN': 'ISBN',
+    'ISBN/kaartnr': 'ISBN/card no.',
     '📷 Afbeeldingen': '📷 Images',
     "Kies de voorkant en eventueel twee extra foto's voor de webshop en overige foto's. De voorkant gaat als eerste naar Boekwinkeltjes en wordt daar de hoofdafbeelding. Daar hoef je na het opslaan dus niets meer aan te doen.": "Choose the front cover and, if you like, two extra photos for the webshop, plus other photos. The front cover goes to Boekwinkeltjes first and becomes the main image there, so you don't need to do anything about that after saving.",
     'Boek toevoegen': 'Add book',

@@ -65,6 +65,8 @@ st.set_page_config(page_title="Boek- en kaartbeheersysteem", page_icon="📚", l
 
 # Kleurbolletje voor de kolom "Met": Boekwinkeltjes geel, Bol blauw, eigen webshop paars.
 PLATFORM_EMOJI = {"BW": "🟡", "Bol": "🔵", "Webshop": "🟣"}
+# Laatste orders: kolom 'Met' houdt de kolom smal, dus korte namen ('WS' = Webshop); kaarten hebben een eigen, lichter paars blokje
+LAATSTE_ORDERS_WEBSHOP = {"boeken": "🟣WS, boeken", "kaarten": "🟪WS, kaarten"}
 
 render_logo(Path(__file__).parent / "assets" / "logo_mail.png")
 current_user = require_login()
@@ -293,9 +295,12 @@ with orders_tab:
             orders_sorted["buyer_name"].fillna("").str.strip() != "",
             (orders_sorted["buyer_first_name"].fillna("") + " " + orders_sorted["buyer_last_name"].fillna("")).str.strip(),
         )
+        _is_kaart = (orders_sorted["platform"] == "Webshop") & (orders_sorted["book_author"] == "Ansichtkaart") \
+            if "book_author" in orders_sorted.columns else pd.Series(False, index=orders_sorted.index)
         orders_sorted["platform"] = orders_sorted["platform"].fillna("BW").map(
-            lambda p: PLATFORM_EMOJI.get(p, "🔵") + p
+            lambda p: LAATSTE_ORDERS_WEBSHOP["boeken"] if p == "Webshop" else PLATFORM_EMOJI.get(p, "🔵") + p
         )
+        orders_sorted.loc[_is_kaart, "platform"] = LAATSTE_ORDERS_WEBSHOP["kaarten"]
 
         _locs = books.drop_duplicates("id").set_index("id")["location"] if "location" in books.columns else {}
         orders_sorted["location"] = orders_sorted["book_id"].map(_locs).fillna("") if len(_locs) else ""
@@ -312,7 +317,7 @@ with orders_tab:
                 "status": "Status",
                 "book_title": "Titel",
                 "location": "Locatie",
-                "book_ean": "ISBN",
+                "book_ean": "ISBN/kaartnr",
                 "revenue": "Prijs",
                 "koper": "Koper",
             }
