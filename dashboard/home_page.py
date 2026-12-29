@@ -66,7 +66,7 @@ st.set_page_config(page_title="Boek- en kaartbeheersysteem", page_icon="📚", l
 # Kleurbolletje voor de kolom "Met": Boekwinkeltjes geel, Bol blauw, eigen webshop paars.
 PLATFORM_EMOJI = {"BW": "🟡", "Bol": "🔵", "Webshop": "🟣"}
 # Laatste orders: kolom 'Met' houdt de kolom smal, dus korte namen ('WS' = Webshop); kaarten hebben een eigen, lichter paars blokje
-LAATSTE_ORDERS_WEBSHOP = {"boeken": "🟣WS, boeken", "kaarten": "🟪WS, kaarten"}
+LAATSTE_ORDERS_WEBSHOP = {"boeken": "🟣Webshop, boek", "kaarten": "🟪Webshop, kaart"}
 
 render_logo(Path(__file__).parent / "assets" / "logo_mail.png")
 current_user = require_login()
