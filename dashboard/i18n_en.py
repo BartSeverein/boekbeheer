@@ -104,6 +104,7 @@ EN.update({
     'Van de verkoopvoorraad; {0} van {1} boeken hebben een jaartal in Bijzonderheden.': 'Of the stock for sale; {0} of {1} books have a year in Special features.',
     'De wekelijkse metingen konden nu niet worden opgevraagd ({0}).': 'The weekly measurements could not be retrieved right now ({0}).',
     'bruto omzet (€)': 'gross revenue (€)',
+    'verkochte boeken en kaarten per dag': 'books and postcards sold per day',
     'verkochte boeken per dag': 'books sold per day',
     'Prijs van de boeken per orderdatum, zonder verzendkosten en zonder aftrek van commissie of andere kosten. Geannuleerde orders, orders zonder reactie en retouren tellen niet mee. Voor maanden met een aangeleverd bedrag uit het verleden geldt dat bedrag. De laatste staaf is de lopende maand.': 'Price of the books per order date, without shipping costs and without deduction of commission or other costs. Cancelled orders, orders without response and returns are not counted. For months with a supplied amount from the past, that amount applies. The last bar is the current month.',
     'Aantal verkochte boeken (orders) per dag en platform. Geannuleerde orders, orders zonder reactie en retouren tellen niet mee. De groene lijn is het streefgetal.': 'Number of books sold (orders) per day and platform. Cancelled orders, orders without response and returns are not counted. The green line is the target.',

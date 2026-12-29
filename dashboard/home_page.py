@@ -787,6 +787,8 @@ st.divider()
 
 # Kleuren als de bolletjes in "Laatste orders": Boekwinkeltjes geel, Bol blauw, eigen webshop paars.
 PLATFORM_COLORS = {"Boekwinkeltjes": "#F5C518", "Bol": "#0068C9", "Webshop": "#8E5BD9"}
+# In de omzetgrafiek staan de ansichtkaarten van de webshop apart (orders met auteur 'Ansichtkaart', zie webshop/orders.py).
+REVENUE_COLORS = {**PLATFORM_COLORS, "Kaarten": "#C9A7F0"}
 # Orders die niet tot omzet leiden: geannuleerd, geen reactie, niet te vinden, retour.
 NO_REVENUE_STATUSES = {"CANCELLED", "CANCELLATION_REQUESTED", "no_response", "sold_or_unavailable", "return_received"}
 
@@ -802,6 +804,8 @@ def _gross_revenue_chart(orders_df, history=None, months=12):
     if not df.empty:
         df["maand"] = df["order_date"].dt.to_period("M")
         df["platform"] = df["platform"].fillna("BW").map({"BW": "Boekwinkeltjes", "Bol": "Bol", "Webshop": "Webshop"}).fillna("Boekwinkeltjes")
+        if "book_author" in df.columns:
+            df.loc[(df["platform"] == "Webshop") & (df["book_author"] == "Ansichtkaart"), "platform"] = "Kaarten"
         sums = {k: float(v) for k, v in df.groupby(["maand", "platform"])["book_price"].sum().fillna(0).items()}
     if history is not None and not history.empty:
         for _, h in history.iterrows():
@@ -820,15 +824,15 @@ def _gross_revenue_chart(orders_df, history=None, months=12):
     long_rows, totals = [], []
     for period, label in zip(all_months, labels):
         total = 0.0
-        for platform in PLATFORM_COLORS:
+        for platform in REVENUE_COLORS:
             value = round(sums.get((period, platform), 0.0))
             total += value
             long_rows.append({"maand": label, "platform": platform, "omzet": value, "label": "€ " + _nl_number(value) if value else ""})
         totals.append(total)
     fig = px.bar(pd.DataFrame(long_rows), x="maand", y="omzet", color="platform", text="label",
-                 category_orders={"maand": labels, "platform": list(PLATFORM_COLORS)}, color_discrete_map=PLATFORM_COLORS)
+                 category_orders={"maand": labels, "platform": list(REVENUE_COLORS)}, color_discrete_map=REVENUE_COLORS)
     fig.update_traces(texttemplate="%{text}", hovertemplate="%{x}<br>%{fullData.name}: %{text}<extra></extra>")
-    # Legenda van onder naar boven in dezelfde volgorde als de blokken in de staaf (Boekwinkeltjes onderaan, Webshop bovenaan).
+    # Legenda van onder naar boven in dezelfde volgorde als de blokken in de staaf (Boekwinkeltjes onderaan, Kaarten bovenaan).
     fig.update_layout(barmode="stack", xaxis_title=None, yaxis_title=t("bruto omzet (€)"), legend_title_text=None, separators=",.",
                       legend=dict(traceorder="reversed"))
     fig.update_yaxes(tickformat=",.0f" if max(totals) >= 10000 else ".0f", tickprefix="€ ")
@@ -839,7 +843,7 @@ def _gross_revenue_chart(orders_df, history=None, months=12):
 
 def _daily_sales_chart(orders_df, days=180, history=None):
     """
-    Gestapelde staaf per dag: aantal verkochte boeken (orders) per platform over de laatste `days` dagen, in dezelfde kleuren
+    Gestapelde staaf per dag: aantal verkochte boeken en kaarten (orders) per platform over de laatste `days` dagen, in dezelfde kleuren
     en volgorde als de omzet per maand. Geannuleerde orders, orders zonder reactie en retouren tellen niet mee.
     Met een groene lijn bij 10 verkopen per dag.
     """
@@ -851,6 +855,8 @@ def _daily_sales_chart(orders_df, days=180, history=None):
         dates = dates.dt.tz_convert(AMSTERDAM_TZ)
     df["dag"] = dates.dt.normalize().dt.tz_localize(None)
     df["platform"] = df["platform"].fillna("BW").map({"BW": "Boekwinkeltjes", "Bol": "Bol", "Webshop": "Webshop"}).fillna("Boekwinkeltjes")
+    if "book_author" in df.columns:   # ansichtkaarten van de webshop apart (zie webshop/orders.py)
+        df.loc[(df["platform"] == "Webshop") & (df["book_author"] == "Ansichtkaart"), "platform"] = "Kaarten"
     today = pd.Timestamp(dt.datetime.now(AMSTERDAM_TZ).date())
     all_days = pd.date_range(end=today, periods=days, freq="D")
     counts = df.groupby(["dag", "platform"]).size().to_dict()
@@ -860,11 +866,11 @@ def _daily_sales_chart(orders_df, days=180, history=None):
             pl = {"BW": "Boekwinkeltjes", "Bol": "Bol", "Webshop": "Webshop"}.get(h.platform)
             if pl:
                 counts[(pd.Timestamp(h.day), pl)] = int(h.quantity)
-    rows = [{"dag": d, "platform": pl, "aantal": int(counts.get((d, pl), 0))} for d in all_days for pl in PLATFORM_COLORS]
+    rows = [{"dag": d, "platform": pl, "aantal": int(counts.get((d, pl), 0))} for d in all_days for pl in REVENUE_COLORS]
     fig = px.bar(pd.DataFrame(rows), x="dag", y="aantal", color="platform",
-                 category_orders={"platform": list(PLATFORM_COLORS)}, color_discrete_map=PLATFORM_COLORS)
+                 category_orders={"platform": list(REVENUE_COLORS)}, color_discrete_map=REVENUE_COLORS)
     fig.update_traces(hovertemplate="%{x|%d-%m-%Y}<br>%{fullData.name}: %{y}<extra></extra>")
-    fig.update_layout(barmode="stack", xaxis_title=None, yaxis_title=t("verkochte boeken per dag"), legend_title_text=None,
+    fig.update_layout(barmode="stack", xaxis_title=None, yaxis_title=t("verkochte boeken en kaarten per dag"), legend_title_text=None,
                       legend=dict(traceorder="reversed"), bargap=0.15)
     fig.update_xaxes(tickformat="%d-%m", dtick="M1" if days > 120 else 7 * 86400000)
     fig.add_hline(y=10, line_dash="solid", line_color="green", line_width=2, annotation_text="10", annotation_position="top left",
