@@ -227,6 +227,8 @@ T = {
     "js_free": ("gratis", "free", "kostenlos", "gratuit"),
     "js_total": ("Totaal", "Total", "Gesamt", "Total"),
     "js_checkout": ("Afrekenen", "Checkout", "Zur Kasse", "Commander"),
+    "js_more_books": ("Verder winkelen (boeken)", "Keep shopping", "Weiter einkaufen", "Continuer mes achats"),
+    "js_more_cards": ("Verder winkelen (ansichtkaarten)", "Keep shopping (postcards)", "Weiter einkaufen (Ansichtskarten)", "Continuer mes achats (cartes postales)"),
     "js_sum": ("Totaal: {total} (boeken {sub} + verzending {ship})", "Total: {total} (books {sub} + shipping {ship})",
                "Gesamt: {total} (Bücher {sub} + Versand {ship})", "Total : {total} (livres {sub} + livraison {ship})"),
     "js_sum_disc": ("Totaal: {total} (boeken {sub} − korting {disc} + verzending {ship})",
