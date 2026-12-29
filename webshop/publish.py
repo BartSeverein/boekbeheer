@@ -68,16 +68,24 @@ def load_cards(conn, cfg):
     from .common import kaart_id, kaart_thumb_rel
     base = (cfg.get("cards_base") or "").rstrip("/")
     nl_ship = int(cfg["postcard_shipping_cents"][0])
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT k.kaartnummer, btrim(k.titel) AS titel, k.prijs, k.amount, md5(k.voorkant) AS hv, pl.naam AS plaats
-            FROM kaarten k LEFT JOIN kaart_plaatsen pl ON pl.id = k.plaats_id
-            WHERE COALESCE(btrim(k.titel), '') <> '' AND k.prijs IS NOT NULL AND COALESCE(k.amount, 0) > 0
-              AND k.voorkant IS NOT NULL AND k.achterkant IS NOT NULL
-            """
-        )
-        rows = cur.fetchall()
+    rows = None
+    for hv in ("COALESCE(k.voorkant_md5, md5(k.voorkant))", "md5(k.voorkant)"):   # opgeslagen controlegetal (kaarten_hash.sql), anders uitrekenen
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT k.kaartnummer, btrim(k.titel) AS titel, k.prijs, k.amount, __HV__ AS hv, pl.naam AS plaats
+                    FROM kaarten k LEFT JOIN kaart_plaatsen pl ON pl.id = k.plaats_id
+                    WHERE COALESCE(btrim(k.titel), '') <> '' AND k.prijs IS NOT NULL AND COALESCE(k.amount, 0) > 0
+                      AND k.voorkant IS NOT NULL AND k.achterkant IS NOT NULL
+                    """.replace("__HV__", hv)
+                )
+                rows = cur.fetchall()
+            break
+        except Exception:
+            conn.rollback()
+    if rows is None:
+        raise RuntimeError("kaarten lezen mislukt")
     cards = []
     for r in rows:
         cid = kaart_id(r["kaartnummer"])
