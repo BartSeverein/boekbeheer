@@ -486,7 +486,7 @@ def indexpagina(kaarten, perioden, provincies, cfg):
             for k in kaarten]
     statisch = "\n".join(kaartje(k) for k in kaarten[:PER_PAGINA_INDEX])
     body = f"""<h1>Oude ansichtkaarten</h1>
-<p class="intro">Stads- en dorpsgezichten, klederdrachten, kerken, spoor- en tramwegen en nog veel meer: echte oude ansichtkaarten. Voor de verzamelaar of gewoon voor wie de geschiedenis boeit.</p>
+<p class="intro">Stads- en dorpsgezichten, klederdrachten, kerken, spoor- en tramwegen en nog veel meer: echte oude ansichtkaarten. Voor de verzamelaar of gewoon voor wie van geschiedenis houdt.</p>
 <div class="filters">
 <input id="f-zoek" type="search" placeholder="Zoek op plaats, titel of onderwerp">
 <select id="f-prov"><option value="">Alle provincies</option>{opties(aanwezig_prov)}</select>
