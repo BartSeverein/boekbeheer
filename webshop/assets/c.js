@@ -135,6 +135,13 @@
     }
   }
 
+  // 'Verder winkelen': boeken, en (alleen Nederlands) ansichtkaarten. Ook bij een lege winkelwagen en op de bedankpagina.
+  var moreBtns = function (first) {
+    var kn = [first, h('a', { class: 'btn sec', href: P.home || '/', text: T.more_books })];
+    if (KB && LANG === 'nl') kn.push(h('a', { class: 'btn sec', href: KB + '/', text: T.more_cards }));
+    return h('div', { class: 'cbtns' }, kn[0], kn[1], kn[2] || null);
+  };
+
   // --- Winkelwagenpagina ---
   var cartEl = $('cart');
   if (cartEl) {
@@ -145,12 +152,6 @@
     };
     var okImg = function (src) {
       return typeof src === 'string' && (/^\/[\w\/.\-]+$/.test(src) || (KB && src.indexOf(KB + '/i/') === 0 && /^[\w\/:.\-]+$/.test(src)));
-    };
-    // 'Verder winkelen': boeken, en (alleen Nederlands) ansichtkaarten. Ook bij een lege winkelwagen, anders kom je er niet meer uit.
-    var moreBtns = function (first) {
-      var kn = [first, h('a', { class: 'btn sec', href: P.home || '/', text: T.more_books })];
-      if (KB && LANG === 'nl') kn.push(h('a', { class: 'btn sec', href: KB + '/', text: T.more_cards }));
-      return h('div', { class: 'cbtns' }, kn[0], kn[1], kn[2] || null);
     };
     var drawCart = function () {
       var c = load(); cartEl.textContent = '';
@@ -261,6 +262,7 @@
   // --- Bedankpagina: status ophalen, winkelwagen pas leegmaken als betaald ---
   var th = $('thanks');
   if (th) {
+    var mb = $('morebtns'); if (mb) mb.appendChild(moreBtns(null));
     var tok = (location.search.match(/[?&]o=([a-f0-9]{32})/) || [])[1], tries = 0;
     var poll = function () {
       if (!tok) { th.textContent = T.t_none; return; }
