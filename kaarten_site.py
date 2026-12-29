@@ -329,6 +329,10 @@ def maak_afbeeldingen(conn, kaarten, dist, aanwezig, log=print):
 
 # ---------- pagina's ----------
 
+def _aantal_kaarten(n):
+    return "1 oude ansichtkaart" if n == 1 else f"{n} oude ansichtkaarten"
+
+
 def pagina(titel, beschrijving, pad, body, cfg, extra_head="", extra_script=""):
     from webshop import i18n
     from webshop.icons import icon
@@ -584,13 +588,13 @@ def bouw(kaarten, perioden, provincies, dist, cfg):
             urls.append("/" + pad)
 
     groepeer(lambda k: [k["provincie"]], "provincie", lambda w: f"Oude ansichtkaarten uit {w}",
-             lambda w, n: f"{n} oude ansichtkaarten uit de provincie {w}, met voor- en achterkant.")
+             lambda w, n: f"{_aantal_kaarten(n)} uit de provincie {w}, met voor- en achterkant.")
     groepeer(lambda k: [k["plaats"]], "plaats", lambda w: f"Oude ansichtkaarten van {w}",
-             lambda w, n: f"{n} oude ansichtkaarten van {w}, met voor- en achterkant.", met_plaats=True)
+             lambda w, n: f"{_aantal_kaarten(n)} van {w}, met voor- en achterkant.", met_plaats=True)
     groepeer(lambda k: k["themas"], "thema", lambda w: f"Oude ansichtkaarten: {w}",
-             lambda w, n: f"{n} oude ansichtkaarten met het thema {w}, met voor- en achterkant.")
+             lambda w, n: f"{_aantal_kaarten(n)} met het thema {w}, met voor- en achterkant.")
     groepeer(lambda k: [k["periode"]], "periode", lambda w: f"Oude ansichtkaarten uit de periode {w}",
-             lambda w, n: f"{n} oude ansichtkaarten uit de periode {w}, met voor- en achterkant.")
+             lambda w, n: f"{_aantal_kaarten(n)} uit de periode {w}, met voor- en achterkant.")
 
     if cfg["indexeren"]:
         sitemap = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
