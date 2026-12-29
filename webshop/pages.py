@@ -100,10 +100,10 @@ class Site:
             name = esc(e["name"])
             if e["n"] == 1:
                 out.append(f'<p>Misschien ben je ook geïnteresseerd in een oude ansichtkaart van {name}. '
-                           f'Klik <a href="{url}">hier</a> om hem te bekijken in het kaartenafdeling van mijn webshop!</p>')
+                           f'Klik <a href="{url}">hier</a> om hem te bekijken in de kaartenafdeling van mijn webshop!</p>')
             else:
                 out.append(f'<p>Misschien ben je ook geïnteresseerd in oude ansichtkaarten van {name}. '
-                           f'Klik <a href="{url}">hier</a> om ze alle {e["n"]} te bekijken in het kaartenafdeling van mijn webshop!</p>')
+                           f'Klik <a href="{url}">hier</a> om ze alle {e["n"]} te bekijken in de kaartenafdeling van mijn webshop!</p>')
             if len(out) >= 3:
                 break
         return f'<div class="xsell">{"".join(out)}</div>' if out else ""
