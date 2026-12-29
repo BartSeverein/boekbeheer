@@ -7,11 +7,12 @@ import streamlit as st
 import kaarten_db as K
 
 
-def voorstel_ophalen(voorkant, achterkant, provincies, themas, perioden, sleutel):
+def voorstel_ophalen(voorkant, achterkant, provincies, themas, perioden, sleutel, plaatsen=()):
     """Alleen de vraag aan Claude (geen database, geen Streamlit), zodat dit ook op de achtergrond kan lopen. Geeft het ruwe antwoord."""
     import kaarten_ocr
     return kaarten_ocr.lees_voorkant(K.verklein_scan(voorkant), provincies, themas,
-                                     achterkant=K.verklein_scan(achterkant) if achterkant else None, perioden=perioden, sleutel=sleutel)
+                                     achterkant=K.verklein_scan(achterkant) if achterkant else None, perioden=perioden, sleutel=sleutel,
+                                     plaatsen=plaatsen)
 
 
 @st.cache_resource
@@ -27,7 +28,7 @@ def voorstel_starten(nummer, voorkant, achterkant):
     w = _voorstel_werkplaats()
     if nummer not in w["taken"]:
         w["taken"][nummer] = w["pool"].submit(voorstel_ophalen, voorkant, achterkant, K.get_provincies(), K.get_themas(),
-                                              K.get_perioden(), kaarten_ocr.sleutel_ophalen())
+                                              K.get_perioden(), kaarten_ocr.sleutel_ophalen(), K.alle_plaatsen())
         while len(w["taken"]) > 30:   # oude, nooit gebruikte voorstellen opruimen
             w["taken"].pop(next(iter(w["taken"])), None)
 
@@ -44,7 +45,8 @@ def voorstel_vergeten(nummer):
 def voorstel_maken(voorkant, achterkant=None, jaar_ingevuld=False):
     """Vraagt Claude (en wacht), en geeft het voorstel als dict; zie voorstel_uit_res."""
     import kaarten_ocr
-    res = voorstel_ophalen(voorkant, achterkant, K.get_provincies(), K.get_themas(), K.get_perioden(), kaarten_ocr.sleutel_ophalen())
+    res = voorstel_ophalen(voorkant, achterkant, K.get_provincies(), K.get_themas(), K.get_perioden(), kaarten_ocr.sleutel_ophalen(),
+                           K.alle_plaatsen())
     return voorstel_uit_res(res, jaar_ingevuld)
 
 
@@ -57,9 +59,11 @@ def voorstel_uit_res(res, jaar_ingevuld=False):
     themas_alle = K.get_themas()
     v, delen = {}, []
     titel = res["onderschrift"]
-    plaats = res["plaats"]
-    if plaats and (not titel or plaats.lower() not in titel.lower()):
-        titel = f"{plaats}, {titel}" if titel else plaats   # zelfde vorm als het voorbeeld in het formulier: Ede, Hoogstraat
+    plaats = res["plaats"]   # alleen een plaats uit je lijst
+    niet_in_lijst = res.get("plaats_niet_in_lijst")
+    in_titel = plaats or niet_in_lijst   # de titel mag de gelezen plaatsnaam wel bevatten
+    if in_titel and (not titel or in_titel.lower() not in titel.lower()):
+        titel = f"{in_titel}, {titel}" if titel else in_titel   # zelfde vorm als het voorbeeld in het formulier: Ede, Hoogstraat
     if titel:
         v["titel"] = titel[:1].upper() + titel[1:]   # de titel begint altijd met een hoofdletter
 
@@ -85,6 +89,8 @@ def voorstel_uit_res(res, jaar_ingevuld=False):
         v["plaats"] = bekend.get(plaats.lower(), plaats)
     elif plaats:
         delen.append(f"Plaats '{plaats}' gevonden, maar de provincie is niet zeker: kies die zelf.")
+    if niet_in_lijst:
+        delen.append(f"De plaats '{niet_in_lijst}' staat niet in je lijst met plaatsen: kies zelf een plaats uit de lijst, of voeg hem eerst toe bij Kaartplaatsbeheer.")
 
     if res["themas"]:
         v["themas"] = [t for t in res["themas"] if t in themas_alle]
@@ -200,15 +206,13 @@ def velden_formulier(prefix, kaart=None):
             plaatsen = K.get_plaatsen(provincie)
             namen = [n for _, n in plaatsen]
             start_naam = next((n for i, n in plaatsen if i == kaart.get("plaats_id")), None)
-            if not start_naam and kaart.get("_plaats_naam"):   # voorstel van Claude: een plaats op naam, ook een nieuwe
-                start_naam = next((n for n in namen if n.lower() == kaart["_plaats_naam"].lower()), kaart["_plaats_naam"])
-            opties = [""] + namen + ([start_naam] if start_naam and start_naam not in namen else [])
-            # Per provincie een eigen sleutel: wissel je van provincie, dan begint de plaatsenlijst weer leeg.
-            plaats_naam = st.selectbox("Plaats", opties, index=opties.index(start_naam) if start_naam else 0,
-                                       key=key(f"plaats_{provincie}"), accept_new_options=True,
-                                       format_func=lambda n: n or "(kies of typ een plaats)")
-            if plaats_naam and plaats_naam.strip().lower() not in {n.lower() for n in namen}:
-                st.caption(f"'{plaats_naam.strip()}' is nieuw en wordt bij het opslaan toegevoegd aan {provincie} (tenzij het een bekende schrijfwijze is).")
+            if not start_naam and kaart.get("_plaats_naam"):   # voorstel van Claude: een plaats uit je lijst
+                start_naam = next((n for n in namen if n.lower() == kaart["_plaats_naam"].lower()), None)
+            opties = [""] + namen
+            # Per provincie een eigen sleutel: wissel je van provincie, dan begint de plaatsenlijst weer leeg. Alleen plaatsen uit je lijst.
+            st.selectbox("Plaats", opties, index=opties.index(start_naam) if start_naam else 0,
+                         key=key(f"plaats_{provincie}"), format_func=lambda n: n or "(kies een plaats uit de lijst)",
+                         help="Alleen plaatsen uit je lijst. Ontbreekt een plaats, voeg die dan eerst toe bij Kaartplaatsbeheer.")
         else:
             st.selectbox("Plaats", ["(eerst een provincie kiezen)"], disabled=True, key=key("plaats_leeg"))
         themas_alle = K.get_themas()

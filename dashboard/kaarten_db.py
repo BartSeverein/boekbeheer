@@ -105,6 +105,13 @@ def get_plaatsen(provincie):
     return [(r["id"], r["naam"]) for r in rows]
 
 
+@st.cache_data(ttl=300, show_spinner=False, max_entries=2)
+def alle_plaatsen():
+    """[(provincie, naam)] van alle plaatsen in je lijst; Claude kiest uit deze lijst."""
+    rows = _query("SELECT provincie, naam FROM kaart_plaatsen ORDER BY provincie, lower(naam)")
+    return [(r["provincie"], r["naam"]) for r in rows]
+
+
 @st.cache_data(ttl=300, show_spinner=False, max_entries=5)
 def get_themas():
     return [r["naam"] for r in _query("SELECT naam FROM kaart_themas ORDER BY naam")]
@@ -235,7 +242,7 @@ def provincies_voor_plaats(naam):
 def plaats_id_voor(provincie, naam):
     """
     Het id van een plaats bij een provincie, op naam (hoofdletters maken niet uit; een bekende afwijkende schrijfwijze telt ook).
-    Bestaat de plaats nog niet, dan wordt ze hier aan die provincie toegevoegd. Geeft None bij een lege naam of provincie.
+    Staat de plaats niet in de lijst, dan volgt een ValueError: nieuwe plaatsen voeg je toe bij Kaartplaatsbeheer. Geeft None bij een lege naam of provincie.
     """
     naam = re.sub(r"\s+", " ", (naam or "")).strip()
     if not naam or not provincie:
@@ -251,10 +258,7 @@ def plaats_id_voor(provincie, naam):
         )
     if rows:
         return rows[0]["id"]
-    _execute("INSERT INTO kaart_plaatsen (provincie, naam) VALUES (%(p)s, %(n)s) ON CONFLICT (provincie, naam) DO NOTHING",
-             {"p": provincie, "n": naam})
-    clear_lijsten()
-    return _query("SELECT id FROM kaart_plaatsen WHERE provincie = %(p)s AND naam = %(n)s", {"p": provincie, "n": naam})[0]["id"]
+    raise ValueError(f"'{naam}' staat niet in de lijst met plaatsen van {provincie}. Kies een plaats uit de lijst, of voeg de plaats eerst toe bij Kaartplaatsbeheer.")
 
 
 def _los_plaats_op(velden):

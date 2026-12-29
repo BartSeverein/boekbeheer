@@ -61,7 +61,7 @@ def _plaatsnaam_hoofdletters(naam):
     return (naam[:2].upper() + naam[2:]) if naam.startswith("ij") else (naam[:1].upper() + naam[1:])
 
 
-def lees_voorkant(jpeg, provincies, themas=(), achterkant=None, perioden=(), sleutel=None):
+def lees_voorkant(jpeg, provincies, themas=(), achterkant=None, perioden=(), sleutel=None, plaatsen=()):
     """
     jpeg = de voorkant als JPEG-bytes (liefst al verkleind); achterkant = de achterkant op dezelfde manier, of None. Geeft een dict terug met de sleutels
     onderschrift, plaats, provincie, ambigu, themas, uitgever, datum, beschreven, gelopen, deelstreep, periode, periode_reden, overig; wat niet te lezen is, is None (themas: een lijst, mogelijk leeg). Gooit RuntimeError bij een fout die je kunt tonen.
@@ -70,15 +70,31 @@ def lees_voorkant(jpeg, provincies, themas=(), achterkant=None, perioden=(), sle
     if not sleutel:
         raise RuntimeError("De sleutel ANTHROPIC_API_KEY ontbreekt in de Streamlit-instellingen (Settings, Secrets).")
 
+    if plaatsen:
+        per_prov = {}
+        for prov, naam in plaatsen:
+            per_prov.setdefault(prov, []).append(naam)
+        lijst = "\n".join(f"{prov}: {'; '.join(namen)}" for prov, namen in per_prov.items())
+        plaatsvraag = (
+            '- "plaats_gelezen": de plaatsnaam zoals die op de kaart staat, in gewone hoofdletters en kleine letters, of null;\n'
+            '- "plaats": de plaats van de kaart, UITSLUITEND een naam uit de lijst hieronder, precies zo geschreven. Staat de plaats niet in de lijst, '
+            "dan null (verzin of kies geen andere plaats);\n"
+            f'- "provincie": de provincie van die plaats uit de lijst, een van {json.dumps(provincies, ensure_ascii=False)}. Komt de naam in meer provincies voor, '
+            "kies dan de meest waarschijnlijke (rekening houdend met straatnamen, kerken, enzovoort); is er geen plaats, dan null;\n"
+            '- "ambigu": true als de plaatsnaam in meer dan één provincie in de lijst voorkomt, anders false;\n'
+        )
+    else:
+        plaatsvraag = (
+            '- "plaats": de plaatsnaam zoals die op de kaart staat, in gewone hoofdletters en kleine letters;\n'
+            f'- "provincie": de provincie waar die plaats volgens jou het meest waarschijnlijk ligt, een van {json.dumps(provincies, ensure_ascii=False)}; is er geen plaats, dan null;\n'
+            '- "ambigu": true als er in Nederland meerdere plaatsen met die naam zijn, anders false;\n'
+        )
     vraag = (
         "Dit is een oude Nederlandse ansichtkaart: eerst de voorkant, daarna (als die er is) de achterkant. Lees de gedrukte tekst (onderschrift, plaatsnaam, uitgever) en kijk naar de afbeelding. "
         "Antwoord uitsluitend met JSON met precies deze sleutels:\n"
         '- "onderschrift": de gedrukte beschrijving van de afbeelding, in gewone Nederlandse spelling (niet in kapitalen en niet alles in kleine letters): de eerste letter een hoofdletter en ook alle eigennamen met een hoofdletter, zoals straatnamen, plaatsnamen, gebouwen, personen en rivieren (bijvoorbeeld "Gezicht op de Hoogstraat" of "Kerk te Heerjansdam"), '
         "zonder plaatsnaam als die los staat, zonder uitgever en zonder kaartnummer;\n"
-        '- "plaats": de plaatsnaam zoals die op de kaart staat, in gewone hoofdletters en kleine letters;\n'
-        f'- "provincie": de provincie waar die plaats volgens jou het meest waarschijnlijk ligt, een van {json.dumps(provincies, ensure_ascii=False)}; '
-        "ook als er meer plaatsen met die naam zijn geef je de meest waarschijnlijke (rekening houdend met straatnamen, kerken, enzovoort); is er geen plaats, dan null;\n"
-        '- "ambigu": true als er in Nederland meerdere plaatsen met die naam zijn, anders false;\n'
+        + plaatsvraag +
         f'- "themas": een lijst met hoogstens drie thema\'s uit {json.dumps(list(themas), ensure_ascii=False)} die duidelijk op de afbeelding te zien zijn '
         "(bijvoorbeeld een bus, trein, molen, kerk, schip of klederdracht); kies alleen wat je werkelijk ziet, anders een lege lijst;\n"
         '- "uitgever": de gedrukte uitgever (op de voor- of achterkant) of null;\n'
@@ -98,6 +114,7 @@ def lees_voorkant(jpeg, provincies, themas=(), achterkant=None, perioden=(), sle
         '- "periode_reden": een korte zin (hoogstens twaalf woorden) waarom je die periode kiest, of null;\n'
         '- "overig": andere leesbare tekst, kort, of null.\n'
         "Verzin niets. Is iets niet leesbaar of er niet, gebruik dan null. Geen toelichting buiten de JSON."
+        + (f"\n\nLijst met toegestane plaatsen, per provincie (gescheiden door puntkomma's):\n{lijst}" if plaatsen else "")
     )
     def plaatje(data):
         return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(data).decode("ascii")}}
@@ -135,7 +152,8 @@ def lees_voorkant(jpeg, provincies, themas=(), achterkant=None, perioden=(), sle
         v = re.sub(r"\s+", " ", v).strip() if isinstance(v, str) else None
         return v or None
 
-    resultaat = {k: schoon(data.get(k)) for k in ("onderschrift", "plaats", "provincie", "uitgever", "datum", "periode_reden", "overig")}
+    resultaat = {k: schoon(data.get(k)) for k in ("onderschrift", "plaats", "provincie", "uitgever", "datum", "periode_reden", "overig", "plaats_gelezen")}
+    resultaat["plaats_niet_in_lijst"] = None
     resultaat["ambigu"] = bool(data.get("ambigu"))
     gevraagde_perioden = {p.lower(): p for p in perioden}
     gekozen = data.get("periode")
@@ -150,7 +168,22 @@ def lees_voorkant(jpeg, provincies, themas=(), achterkant=None, perioden=(), sle
         if o.isupper():
             o = o.title()   # HOOGSTRAAT -> Hoogstraat (kapitalen zijn nooit de bedoeling)
         resultaat["onderschrift"] = o[0].upper() + o[1:]   # in ieder geval de eerste letter een hoofdletter
-    if resultaat["plaats"]:
+    if plaatsen:
+        # De plaats moet uit je lijst komen: wat niet in de lijst staat, wordt niet als plaats gebruikt (wel onthouden voor een melding).
+        gelezen = resultaat.get("plaats_gelezen") or resultaat["plaats"]
+        keuze = (resultaat["plaats"] or "").lower()
+        passend = [(pv, nm) for pv, nm in plaatsen if nm.lower() == keuze]
+        if passend:
+            pv_keuze = (resultaat["provincie"] or "").lower()
+            gekozen_paar = next((x for x in passend if x[0].lower() == pv_keuze), passend[0] if len(passend) == 1 else None)
+            resultaat["plaats"] = passend[0][1]
+            resultaat["provincie"] = gekozen_paar[0] if gekozen_paar else None
+            resultaat["ambigu"] = len({pv for pv, _ in passend}) > 1
+        else:
+            resultaat["plaats"], resultaat["provincie"] = None, None
+            if gelezen:
+                resultaat["plaats_niet_in_lijst"] = _plaatsnaam_hoofdletters(gelezen)
+    elif resultaat["plaats"]:
         resultaat["plaats"] = _plaatsnaam_hoofdletters(resultaat["plaats"])
     resultaat["provincie"] = next((p for p in provincies if resultaat["provincie"] and p.lower() == resultaat["provincie"].lower()), None)
     return resultaat
