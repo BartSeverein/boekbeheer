@@ -175,6 +175,19 @@ def json_in_script(obj):
 # ---------- gegevens ----------
 
 def lees_kaarten(conn):
+    # Het controlegetal van de scans staat opgeslagen bij de kaart (kaarten_hash.sql); zonder die kolommen rekent de database het uit.
+    for hv, ha in (("COALESCE(k.voorkant_md5, md5(k.voorkant))", "COALESCE(k.achterkant_md5, md5(k.achterkant))"),
+                   ("md5(k.voorkant)", "md5(k.achterkant)")):
+        try:
+            return _lees_kaarten(conn, hv, ha)
+        except Exception as exc:
+            conn.rollback()
+            if "md5" not in str(exc):
+                raise
+    raise RuntimeError("kaarten lezen mislukt")
+
+
+def _lees_kaarten(conn, hv, ha):
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -184,13 +197,13 @@ def lees_kaarten(conn):
                     FROM kaart_uitgevers u WHERE u.id = k.uitgever_id) AS uitgever,
                    COALESCE((SELECT array_agg(t.thema ORDER BY t.is_hoofd DESC, t.thema) FROM kaart_thema_koppeling t
                              WHERE t.kaartnummer = k.kaartnummer), ARRAY[]::text[]) AS themas,
-                   md5(k.voorkant) AS hv, md5(k.achterkant) AS ha
+                   __HV__ AS hv, __HA__ AS ha
             FROM kaarten k
             LEFT JOIN kaart_plaatsen pl ON pl.id = k.plaats_id
             WHERE COALESCE(btrim(k.titel), '') <> '' AND k.prijs IS NOT NULL AND COALESCE(k.amount, 0) > 0
               AND k.voorkant IS NOT NULL AND k.achterkant IS NOT NULL
             ORDER BY k.created_at DESC, k.kaartnummer DESC
-            """
+            """.replace("__HV__", hv).replace("__HA__", ha)
         )
         kaarten = [dict(r) for r in cur.fetchall()]
         cur.execute("SELECT naam FROM kaart_perioden ORDER BY volgorde, naam")
@@ -280,10 +293,10 @@ def kruisverkoop(plaats, cfg):
     url = f"{BOEKENSHOP}/zoeken/?plaats={quote(plaats)}"
     if n == 1:
         tekst = (f"Misschien ben je ook geïnteresseerd in een boek over {esc(plaats)}. "
-                 f'Klik <a href="{esc(url)}">hier</a> om hem te bekijken in het boekendeel van mijn webshop!')
+                 f'Klik <a href="{esc(url)}">hier</a> om hem te bekijken in de boekenafdeling van mijn webshop!')
     else:
         tekst = (f"Misschien ben je ook geïnteresseerd in boeken over {esc(plaats)}. "
-                 f'Klik <a href="{esc(url)}">hier</a> om ze alle {n} te bekijken in het boekendeel van mijn webshop!')
+                 f'Klik <a href="{esc(url)}">hier</a> om ze alle {n} te bekijken in de boekenafdeling van mijn webshop!')
     return f'<div class="xsell"><p>{tekst}</p></div>'
 
 
@@ -438,7 +451,7 @@ def detailpagina(k, alle, cfg):
 <h1>{esc(k['titel'])}</h1>
 <div class="prijs">{euro(k['prijs'])}</div>
 <p><button class="btn" type="button" data-lijst="{esc(k['kaartnummer'])}" data-titel="{esc(k['titel'])}" data-prijs="{k['prijs']:.2f}">{icon("cart_arrow_down")}<span>In winkelwagen</span></button></p>
-<p class="klein">Eén exemplaar. Afrekenen doe je in de winkelwagen op severein.nl, ook samen met boeken. Verzendkosten {esc(cfg['verzending'])} binnen Nederland, ongeacht het aantal kaarten (bij een bestelling met boeken geldt het hoogste tarief, niet opgeteld).</p>
+<p class="klein">Afrekenen doe je in de winkelwagen op severein.nl, eventueel samen met boeken. Kaarten worden in een stevige beschermende envelop verstuurd. Verzendkosten {esc(cfg['verzending'])} binnen Nederland, ongeacht het aantal kaarten (bij een bestelling met boeken geldt het hoogste tarief, niet opgeteld).</p>
 <table>{''.join(rijen)}</table>
 <div class="tags">{themas}</div>
 {opm}
@@ -473,7 +486,7 @@ def indexpagina(kaarten, perioden, provincies, cfg):
             for k in kaarten]
     statisch = "\n".join(kaartje(k) for k in kaarten[:PER_PAGINA_INDEX])
     body = f"""<h1>Oude ansichtkaarten</h1>
-<p class="intro">Stads- en dorpsgezichten, klederdracht en nog veel meer: echte oude ansichtkaarten, elk met voor- en achterkant. Alles is één exemplaar; wat weg is, is weg.</p>
+<p class="intro">Stads- en dorpsgezichten, klederdrachten, kerken, spoor- en tramwegen en nog veel meer: echte oude ansichtkaarten. Voor de verzamelaar of gewoon voor wie de geschiedenis boeit.</p>
 <div class="filters">
 <input id="f-zoek" type="search" placeholder="Zoek op plaats, titel of onderwerp">
 <select id="f-prov"><option value="">Alle provincies</option>{opties(aanwezig_prov)}</select>
@@ -492,9 +505,18 @@ def indexpagina(kaarten, perioden, provincies, cfg):
                   "/", body, cfg, extra_script=script)
 
 
+OVER_MIJ = (
+    "Ik ben Bart Severein. Ik verzamel sinds mijn vroege jeugd ansichtkaarten, eerst met als thema autobussen maar al heel lang luchtfotokaarten. "
+    "Het verzamelen van kaarten zit mij in het bloed: mijn ouders waren de helaas inmiddels overleden Gerrit en Fien, de bekende verzamelaars van "
+    "spoor- en tramwegen die sinds 1962 bijna wekelijks markten en ruilbeurzen bezochten. Een flink deel van mijn aanbod in deze webshop zijn dan ook "
+    "de vele ruilkaarten die ik van ze heb mogen erven. Maar door mijn brede netwerk van andere kaartenliefhebbers groeit het aanbod ook langs andere "
+    "wegen. Kom gerust regelmatig terug: duizenden kaarten toevoegen kost tijd maar wellicht voeg ik de parels toe die jij zoekt!"
+)
+
+
 def over_mij(cfg):
     from webshop import i18n
-    return (f'<section class="aboutme"><h2>{esc(i18n.t("p_about_me", "nl"))}</h2><p>{esc(i18n.t("p_about_me_text", "nl"))}</p>'
+    return (f'<section class="aboutme"><h2>{esc(i18n.t("p_about_me", "nl"))}</h2><p>{esc(OVER_MIJ)}</p>'
             f'<p>Naast ansichtkaarten verkoop ik ook boeken, die vind je in de <a href="{BOEKENSHOP}/">boekenafdeling</a> van mijn webshop.</p></section>')
 
 
