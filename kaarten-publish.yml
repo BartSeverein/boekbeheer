@@ -1,0 +1,61 @@
+name: Kaartenshop uploaden
+
+# Bouwt de etalage van kaarten.severein.nl uit de database en zet die via SFTP in de eigen webroot. Zonder echt_uitvoeren = "ja" is het een proefrun.
+# Vereist het secret KAARTEN_SFTP_ROOT (bijv. /var/www/kaarten.severeinservices.nl); de inloggegevens zijn die van de boekenshop.
+on:
+  workflow_dispatch:
+    inputs:
+      echt_uitvoeren:
+        description: "Typ 'ja' om echt te uploaden; anders een proefrun"
+        required: false
+        type: string
+        default: "nee"
+      overschrijven:
+        description: "Typ 'ja' om een bestaand bestand van de hoster (zoals een lege index.html) te mogen vervangen"
+        required: false
+        type: string
+        default: "nee"
+
+      indexeren:
+        description: "Typ 'ja' om Google de shop te laten indexeren (anders noindex)"
+        required: false
+        type: string
+        default: "nee"
+
+concurrency:
+  group: kaarten-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Kaartenshop publiceren
+        run: python kaarten_site.py "${{ github.event.inputs.echt_uitvoeren }}" ${{ github.event.inputs.overschrijven == 'ja' && 'overschrijven' || '' }}
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          KAARTEN_INDEXEREN: ${{ github.event.inputs.indexeren }}
+          WEBSHOP_POSTCARD_SHIPPING: ${{ vars.WEBSHOP_POSTCARD_SHIPPING }}
+          WEBSHOP_FREE_SHIPPING_FROM_CENTS: ${{ vars.WEBSHOP_FREE_SHIPPING_FROM_CENTS }}
+          WEBSHOP_NAME: ${{ secrets.WEBSHOP_NAME }}
+          WEBSHOP_COPYRIGHT_NAME: ${{ secrets.WEBSHOP_COPYRIGHT_NAME }}
+          WEBWINKELKEUR_ID: ${{ secrets.WEBWINKELKEUR_ID }}
+          KAARTEN_SFTP_ROOT: ${{ secrets.KAARTEN_SFTP_ROOT }}
+          WEBSHOP_SFTP_HOST: ${{ secrets.WEBSHOP_SFTP_HOST }}
+          WEBSHOP_SFTP_PORT: ${{ vars.WEBSHOP_SFTP_PORT }}
+          WEBSHOP_SFTP_USER: ${{ secrets.WEBSHOP_SFTP_USER }}
+          WEBSHOP_SFTP_PASS: ${{ secrets.WEBSHOP_SFTP_PASS }}
+          WEBSHOP_SFTP_KEY: ${{ secrets.WEBSHOP_SFTP_KEY }}
+          WEBSHOP_SFTP_DEBUG: ${{ vars.WEBSHOP_SFTP_DEBUG }}
+          WEBSHOP_SFTP_WORKERS: ${{ vars.WEBSHOP_SFTP_WORKERS }}
+          PYTHONUNBUFFERED: "1"
