@@ -97,8 +97,13 @@ document.addEventListener("click",function(e){
     if(i>=0)l.splice(i,1);else l.push({n:n,t:btn.getAttribute("data-titel"),p:parseFloat(btn.getAttribute("data-prijs"))});
     bewaar(l);balk();return;
   }
-  if(e.target.closest("#leeg")){bewaar([]);balk()}
+  if(e.target.closest("#leeg")){bewaar([]);balk();return}
+  // Naar de winkelwagen van severein.nl: de kaarten gaan mee (staan dan in die winkelwagen) en de lijst hier wordt leeggemaakt,
+  // anders blijven ze hier staan en komen ze bij de volgende keer terug, ook als je ze daar hebt verwijderd of de kaart is verkocht.
+  var naar=e.target.closest("#cartlink, a.bestel");
+  if(naar&&lees().length){setTimeout(function(){bewaar([]);balk()},0)}
 });
+window.addEventListener("pageshow",balk);   // ook bij 'terug' naar deze pagina
 balk();
 
 // Zoeken op mobiel: de knop met het vergrootglas opent het zoekveld als venster
