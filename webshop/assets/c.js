@@ -146,9 +146,15 @@
     var okImg = function (src) {
       return typeof src === 'string' && (/^\/[\w\/.\-]+$/.test(src) || (KB && src.indexOf(KB + '/i/') === 0 && /^[\w\/:.\-]+$/.test(src)));
     };
+    // 'Verder winkelen': boeken, en (alleen Nederlands) ansichtkaarten. Ook bij een lege winkelwagen, anders kom je er niet meer uit.
+    var moreBtns = function (first) {
+      var kn = [first, h('a', { class: 'btn sec', href: P.home || '/', text: T.more_books })];
+      if (KB && LANG === 'nl') kn.push(h('a', { class: 'btn sec', href: KB + '/', text: T.more_cards }));
+      return h('div', { class: 'cbtns' }, kn[0], kn[1], kn[2] || null);
+    };
     var drawCart = function () {
       var c = load(); cartEl.textContent = '';
-      if (!c.length) { cartEl.appendChild(h('p', { text: T.empty })); return; }
+      if (!c.length) { cartEl.appendChild(h('p', { text: T.empty })); cartEl.appendChild(moreBtns(null)); return; }
       var tb = h('tbody');
       c.forEach(function (i) {
         var rm = h('button', { type: 'button', class: 'ghost', title: T.remove, 'aria-label': T.remove });
@@ -165,10 +171,7 @@
       if (FREE && LANG === 'nl') cartEl.appendChild(h('p', { class: 'small', text: t.sub >= FREE ? T.free_got : fmt(T.free_left, { amount: eur(FREE - t.sub) }) }));
       if (Object.keys(RT).length > 1) cartEl.appendChild(h('p', { class: 'small', text: T.abroad }));
       cartEl.appendChild(h('p', { class: 'price', text: T.total + ': ' + eur(t.total) }));
-      var kn = [h('a', { class: 'btn', href: P.checkout || '/afrekenen/', text: T.checkout }),
-        h('a', { class: 'btn sec', href: P.home || '/', text: T.more_books })];
-      if (KB && LANG === 'nl') kn.push(h('a', { class: 'btn sec', href: KB + '/', text: T.more_cards }));
-      cartEl.appendChild(h('div', { class: 'cbtns' }, kn[0], kn[1], kn[2] || null));
+      cartEl.appendChild(moreBtns(h('a', { class: 'btn', href: P.checkout || '/afrekenen/', text: T.checkout })));
     };
     drawCart();
     // Kaarten van kaarten.severein.nl: ?kaarten=260112_01,260112_02 -> prijs en voorraad bij de server opvragen en in de winkelwagen zetten.
