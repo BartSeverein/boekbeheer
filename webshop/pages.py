@@ -183,6 +183,11 @@ class Site:
             brand = esc(cfg["name"])
         free = self.free_amount()
         promo = f'<div class="promo">{esc(self.t("p_free_bar", amount=free))}</div>' if free else ""
+        tabs = ""
+        kb = (cfg.get("cards_base") or "").rstrip("/")
+        if kb:
+            tabs = (f'<nav class="shops" aria-label="{esc(self.t("p_tabs"))}"><a href="{self.L("/")}" aria-current="page">{esc(self.t("p_tab_books"))}</a>'
+                    f'<a href="{esc(kb)}/">{esc(self.t("p_tab_cards"))}</a></nav>')
         switch = ""
         if len(self.langs) > 1:
             items = []
@@ -198,7 +203,7 @@ class Site:
                     f'<img class="kf" src="/{kf[0]}" width="{kf[1]}" height="{kf[2]}" alt="WebwinkelKeur">'
                     f'<img class="ki" src="/{ki[0]}" width="{ki[1]}" height="{ki[2]}" alt=""></a>')
         header = (
-            f'<body {data}>{promo}{switch}<header><a class="brand" href="{self.L("/")}">{brand}</a>'
+            f'<body {data}>{promo}{tabs}{switch}<header><a class="brand" href="{self.L("/")}">{brand}</a>'
             f'<a href="{self.L("/zoeken/")}" id="sbtn" class="sbtn" aria-label="{esc(self.t("p_search"))}" aria-controls="sform" aria-expanded="false">{icon("search")}</a>'
             f'<form id="sform" action="{self.L("/zoeken/")}" method="get" role="search">'
             f'<input type="search" name="q" placeholder="{esc(self.t("p_search_ph"))}" aria-label="{esc(self.t("p_search"))}" minlength="2" required>'

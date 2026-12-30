@@ -22,7 +22,11 @@ LANG_NAME = {"nl": "Nederlands", "en": "English", "de": "Deutsch", "fr": "Franç
 # sleutel: (nl, en, de, fr)
 T = {
     # --- gedeeld skelet
-    "p_search_ph": ("Zoek op titel, auteur, categorie of ISBN", "Search by title, author, category or ISBN", "Suche nach Titel, Autor, Kategorie oder ISBN", "Rechercher par titre, auteur, catégorie ou ISBN"),
+    "p_search_ph": ("Zoek in boeken", "Search books", "Bücher durchsuchen", "Rechercher des livres"),
+    "p_search_ph_cards": ("Zoek in kaarten", "Search postcards", "Ansichtskarten durchsuchen", "Rechercher des cartes postales"),
+    "p_tab_books": ("Boeken", "Books", "Bücher", "Livres"),
+    "p_tab_cards": ("Ansichtkaarten", "Postcards", "Ansichtskarten", "Cartes postales"),
+    "p_tabs": ("Kies een winkel", "Choose a shop", "Shop wählen", "Choisir une boutique"),
     "p_search_btn": ("Zoek", "Search", "Suchen", "Chercher"),
     "p_terms": ("Voorwaarden, verzending en retour", "Terms and shipping", "Bedingungen und Versand", "Conditions et livraison"),
     "p_complaints": ("Klachten", "Complaints", "Beschwerden", "Réclamations"),
