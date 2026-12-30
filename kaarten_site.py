@@ -354,10 +354,12 @@ def pagina(titel, beschrijving, pad, body, cfg, extra_head="", extra_script=""):
                 f'<img class="ki" src="/{ki[0]}" width="{ki[1]}" height="{ki[2]}" alt=""></a>')
     promo = f'<div class="promo">{esc(cfg["promo"])}</div>' if cfg.get("promo") else ""
     t = lambda sleutel: esc(i18n.t(sleutel, "nl"))
-    kop = (f'<body>{promo}<header><a class="brand" href="/">{merk}</a>'
+    tabs = (f'<nav class="shops" aria-label="{t("p_tabs")}"><a href="{BOEKENSHOP}/">{t("p_tab_books")}</a>'
+            f'<a href="/" aria-current="page">{t("p_tab_cards")}</a></nav>')
+    kop = (f'<body>{promo}{tabs}<header><a class="brand" href="/">{merk}</a>'
            f'<a href="/" id="sbtn" class="sbtn" aria-label="{t("p_search")}" aria-controls="sform" aria-expanded="false">{icon("search")}</a>'
            f'<form id="sform" action="/" method="get" role="search">'
-           f'<input type="search" name="q" placeholder="Zoek op plaats, titel of onderwerp" aria-label="{t("p_search")}" minlength="2" required>'
+           f'<input type="search" name="q" placeholder="{t("p_search_ph_cards")}" aria-label="{t("p_search")}" minlength="2" required>'
            f'<button type="submit" aria-label="{t("p_search_btn")}" title="{t("p_search_btn")}">{icon("search")}</button>'
            f'<button type="button" class="sclose ghost" aria-label="{t("p_close")}">{icon("close")}</button></form>'
            f'<a href="{BOEKENSHOP}/winkelwagen/" id="cartlink" class="il" rel="nofollow">{icon("cart")}<span id="cartlabel">{t("p_cart")}</span><span id="cartn" class="cn"></span></a>{keur}</header><main>')
@@ -497,7 +499,7 @@ def indexpagina(kaarten, perioden, provincies, cfg):
     body = f"""<h1>Oude ansichtkaarten</h1>
 <p class="intro">Stads- en dorpsgezichten, klederdrachten, kerken, spoor- en tramwegen en nog veel meer: echte oude ansichtkaarten. Voor de verzamelaar of gewoon voor wie van geschiedenis houdt.</p>
 <div class="filters">
-<input id="f-zoek" type="search" placeholder="Zoek op plaats, titel of onderwerp">
+<input id="f-zoek" type="search" placeholder="Zoek in kaarten">
 <select id="f-prov"><option value="">Alle provincies</option>{opties(aanwezig_prov)}</select>
 <select id="f-thema"><option value="">Alle thema's</option>{opties(themas)}</select>
 <select id="f-periode"><option value="">Alle perioden</option>{opties(aanwezig_per)}</select>
