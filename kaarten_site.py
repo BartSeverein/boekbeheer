@@ -220,8 +220,15 @@ def _lees_kaarten(conn, hv, ha):
     from webshop.common import kaart_id, kaart_thumb_rel
     overgeslagen = [k["kaartnummer"] for k in kaarten if kaart_id(k["kaartnummer"]) is None]
     if overgeslagen:
-        print("Overgeslagen (kaartnummer past niet in het patroon 260112_01): " + ", ".join(overgeslagen))
+        print("Overgeslagen (kaartnummer past niet in het patroon 260112_01 of 20260112_01): " + ", ".join(overgeslagen))
     kaarten = [k for k in kaarten if kaart_id(k["kaartnummer"]) is not None]
+    gezien = {}
+    for k in kaarten:   # 260112_01 en 20260112_01 geven hetzelfde id: de tweede overslaan zodat ze elkaar niet overschrijven
+        i = kaart_id(k["kaartnummer"])
+        if i in gezien:
+            print(f"Let op: {k['kaartnummer']} heeft hetzelfde id als {gezien[i]}, overgeslagen.")
+        gezien.setdefault(i, k["kaartnummer"])
+    kaarten = [k for k in kaarten if gezien[kaart_id(k["kaartnummer"])] == k["kaartnummer"]]
     for k in kaarten:
         k["themas"] = list(k["themas"] or [])
         k["prijs"] = float(k["prijs"])
@@ -462,10 +469,10 @@ def detailpagina(k, alle, cfg):
 <h1>{esc(k['titel'])}</h1>
 <div class="prijs">{euro(k['prijs'])}</div>
 <p><button class="btn" type="button" data-lijst="{esc(k['kaartnummer'])}" data-titel="{esc(k['titel'])}" data-prijs="{k['prijs']:.2f}">{icon("cart_arrow_down")}<span>In winkelwagen</span></button></p>
-<p class="klein">De prijs is een vaste prijs, biedingen worden niet geaccepteerd. De getoonde voor- en achterkant kunnen in werkelijkheid licht afwijken qua kleur of tint door beperkingen van de scan- en weergavetechnieken. Verzendkosten zijn {esc(cfg['verzending'])} binnen Nederland, ongeacht het aantal kaarten (bij een bestelling met boeken geldt het hoogste tarief, niet opgeteld). Kaarten worden verstuurd met kartonnen bescherming in de envelop en altijd weggebracht naar een PostNL-punt en nooit naar een buitenbus in verband met weersinvloeden en kans op vandalisme.</p>
 <table>{''.join(rijen)}</table>
 <div class="tags">{themas}</div>
 {opm}
+<p class="klein" style="margin-top:1.5rem">De prijs is een vaste prijs, biedingen worden niet geaccepteerd. De getoonde voor- en achterkant kunnen in werkelijkheid licht afwijken qua kleur of tint door beperkingen van de scan- en weergavetechnieken. Verzendkosten zijn {esc(cfg['verzending'])} binnen Nederland, ongeacht het aantal kaarten (bij een bestelling met boeken geldt het hoogste tarief, niet opgeteld). Kaarten worden verstuurd met kartonnen bescherming in de envelop en altijd weggebracht naar een PostNL-punt en nooit naar een buitenbus in verband met weersinvloeden en kans op vandalisme.</p>
 {kruisverkoop(k["plaats"], cfg)}
 </div></div>
 {meer}"""
