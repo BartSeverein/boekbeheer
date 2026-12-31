@@ -793,7 +793,8 @@ st.divider()
 # Kleuren als de bolletjes in "Laatste orders": Boekwinkeltjes geel, Bol blauw, eigen webshop paars.
 PLATFORM_COLORS = {"Boekwinkeltjes": "#F5C518", "Bol": "#0068C9", "Webshop": "#8E5BD9"}
 # In de omzetgrafiek staan de ansichtkaarten van de webshop apart (orders met auteur 'Ansichtkaart', zie webshop/orders.py).
-REVENUE_COLORS = {**PLATFORM_COLORS, "Kaarten": "#C9A7F0"}
+# Volgorde = stapelvolgorde van onder naar boven (en in de legenda): Boekwinkeltjes, Bol, Webshop kaarten, Webshop boeken.
+REVENUE_COLORS = {"Boekwinkeltjes": PLATFORM_COLORS["Boekwinkeltjes"], "Bol": PLATFORM_COLORS["Bol"], "Kaarten": "#C9A7F0", "Webshop": PLATFORM_COLORS["Webshop"]}
 # Namen in de legenda van de omzet- en verkoopgrafiek
 LEGENDA_NAAM = {"Webshop": "Webshop, boeken", "Kaarten": "Webshop, kaarten"}
 LEGENDA_KLEUREN = {LEGENDA_NAAM.get(k, k): v for k, v in REVENUE_COLORS.items()}
