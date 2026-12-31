@@ -14,6 +14,7 @@ MENU_EN = {
     "Nieuw boek": "New book",
     "Nieuwe kaart": "New postcard",
     "Toevoegen in bulk": "Bulk add",
+    "Boeken in bulk": "Bulk add",
     "Boekdetails": "Book details",
     "Kaartdetails": "Postcard details",
     "Orderdetails": "Order details",
