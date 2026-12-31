@@ -1,0 +1,693 @@
+"""
+kaarten_site.py — de etalage van kaarten.severein.nl bouwen uit de database en via SFTP in de eigen webroot zetten.
+
+Gebruik:  python kaarten_site.py [ja] [overschrijven]
+  zonder 'ja'  : proefrun, er wordt niets geüpload (de database wordt wel gelezen en de pagina's worden wel gebouwd)
+  'overschrijven': mag een bestaand bestand op de server vervangen dat wij niet zelf hebben geplaatst
+
+Wat er te koop staat: kaarten met titel, prijs, voorraad boven 0 en beide scans. Een kaart die verkocht of verwijderd is,
+verdwijnt bij de volgende run (alleen bestanden die wij zelf hebben geplaatst worden verwijderd).
+
+Bestellen: de bezoeker zet kaarten op zijn lijst; één knop gaat naar de winkelwagen op severein.nl (…/winkelwagen/?kaarten=…),
+daar staan prijs en voorraad uit de catalogus van de boekenshop, en daar wordt afgerekend (samen met eventuele boeken).
+
+Omgeving:
+  SUPABASE_DB_URL        database (zoals de rest van de pipeline)
+  KAARTEN_SFTP_ROOT      de map op de server, bijvoorbeeld /var/www/kaarten.severeinservices.nl (verplicht: zo schrijven we nooit
+                         per ongeluk in de webroot van de boekenshop); inloggegevens zijn die van de boekenshop (WEBSHOP_SFTP_*)
+  KAARTEN_INDEXEREN      'ja' = Google mag de shop indexeren (anders noindex en Disallow in robots.txt)
+  KAARTEN_BASE_URL       standaard https://kaarten.severein.nl
+"""
+import hashlib
+import html
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import unicodedata
+from collections import defaultdict
+from pathlib import Path
+from urllib.parse import quote
+
+DETAIL_PX = 1100
+THUMB_PX = 420
+PER_PAGINA_INDEX = 48
+BOEKENSHOP = "https://severein.nl"
+KEUR_URL = "https://www.webwinkelkeur.nl/webshop/Severein_1226651"
+ASSETS = Path(__file__).parent / "webshop" / "assets"   # dezelfde huisstijl, logo en keurmerk als de boekenshop
+
+# Alleen wat de kaartenwinkel extra nodig heeft; de rest (kleuren, kop, footer, kaartjes) komt uit s.css van de boekenshop.
+CSS_EXTRA = """
+.kgrid{grid-template-columns:repeat(auto-fill,minmax(13rem,1fr))}
+.kgrid .card .ph{aspect-ratio:3/2}
+.kgrid .card .ph img{width:100%;height:100%;object-fit:contain}
+.card .pr{justify-content:space-between}
+.filters{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}
+.filters input,.filters select{width:auto;min-width:9rem;flex:1 1 11rem}
+.intro{max-width:46rem}
+.klein{font-size:.9rem;color:var(--mut)}
+.detail{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:1.5rem}
+.detail img{width:100%;height:auto;border:1px solid var(--line);border-radius:.4rem;background:var(--card);margin-bottom:1rem}
+.detail table{border-collapse:collapse;width:100%;margin:.5rem 0 1rem}
+.detail td:first-child{color:var(--mut);width:38%}
+.tags a{display:inline-block;margin:.15rem .3rem .15rem 0;padding:.15rem .7rem;border:1px solid var(--line);border-radius:1rem;text-decoration:none;color:var(--fg);font-size:.9rem}
+.tags a:hover{border-color:var(--acc);background:var(--card)}
+.xsell{background:var(--card);border-left-color:var(--acc)}
+.prijs{font-size:1.6rem;font-weight:700;margin:.3rem 0}
+.qa.in{color:var(--acct);background:var(--card)}
+#lijstbalk{position:sticky;bottom:0;background:var(--bg);border-top:3px solid var(--acc);padding:.6rem 1rem;display:none;z-index:5}
+#lijstbalk .in{max-width:80rem;margin:0 auto;display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;justify-content:space-between}
+.btn.licht{background:var(--card);color:var(--acct)}
+@media(max-width:760px){.detail{grid-template-columns:1fr}}
+"""
+
+JS = r"""
+(function(){
+var S="kaartenlijst";
+function lees(){try{return JSON.parse(localStorage.getItem(S)||"[]")}catch(e){return[]}}
+function bewaar(l){try{localStorage.setItem(S,JSON.stringify(l))}catch(e){}}
+function eur(x){return "\u20ac "+Number(x).toFixed(2).replace(".",",")}
+var cfg=window.KAARTEN||{};
+function balk(){
+  var l=lees(),b=document.getElementById("lijstbalk");
+  document.querySelectorAll("[data-lijst]").forEach(function(btn){
+    var erin=l.some(function(k){return k.n==btn.getAttribute("data-lijst")});
+    btn.classList.toggle("in",erin);
+    var tekst=erin?"In je winkelwagen (klik om te verwijderen)":"In winkelwagen";
+    btn.setAttribute("title",tekst);btn.setAttribute("aria-label",tekst);
+    var sp=btn.querySelector("span");if(sp)sp.textContent=tekst;
+  });
+  var link=document.getElementById("cartlink"),n=document.getElementById("cartn");
+  var nummers=l.map(function(k){return encodeURIComponent(k.n)}).join(",");
+  if(link)link.href=cfg.winkelwagen+(l.length?"?kaarten="+nummers:"");
+  if(n)n.textContent=l.length?"("+l.length+")":"";
+  if(!b)return;
+  if(!l.length){b.style.display="none";return}
+  var som=0;l.forEach(function(k){som+=k.p});
+  b.style.display="block";
+  b.querySelector(".aantal").textContent=l.length+(l.length==1?" kaart":" kaarten")+" in je winkelwagen, samen "+eur(som)+" (excl. verzendkosten)";
+  b.querySelector("a.bestel").href=cfg.winkelwagen+"?kaarten="+nummers;
+}
+document.addEventListener("click",function(e){
+  var btn=e.target.closest("[data-lijst]");
+  if(btn){
+    var n=btn.getAttribute("data-lijst"),l=lees(),i=l.findIndex(function(k){return k.n==n});
+    if(i>=0)l.splice(i,1);else l.push({n:n,t:btn.getAttribute("data-titel"),p:parseFloat(btn.getAttribute("data-prijs"))});
+    bewaar(l);balk();return;
+  }
+  if(e.target.closest("#leeg")){bewaar([]);balk();return}
+  // Naar de winkelwagen van severein.nl: de kaarten gaan mee (staan dan in die winkelwagen) en de lijst hier wordt leeggemaakt,
+  // anders blijven ze hier staan en komen ze bij de volgende keer terug, ook als je ze daar hebt verwijderd of de kaart is verkocht.
+  var naar=e.target.closest("#cartlink, a.bestel");
+  if(naar&&lees().length){setTimeout(function(){bewaar([]);balk()},0)}
+});
+window.addEventListener("pageshow",balk);   // ook bij 'terug' naar deze pagina
+balk();
+
+// Zoeken op mobiel: de knop met het vergrootglas opent het zoekveld als venster
+var sb=document.getElementById("sbtn"),sf=document.getElementById("sform");
+if(sb&&sf){
+  var zet=function(open){document.body.classList.toggle("so",open);sb.setAttribute("aria-expanded",open?"true":"false");if(open){var i=sf.querySelector("input");if(i)i.focus()}};
+  sb.addEventListener("click",function(e){e.preventDefault();zet(!document.body.classList.contains("so"))});
+  var sc=sf.querySelector(".sclose");if(sc)sc.addEventListener("click",function(){zet(false)});
+  document.addEventListener("keydown",function(e){if(e.key==="Escape"&&document.body.classList.contains("so"))zet(false)});
+  document.addEventListener("click",function(e){if(document.body.classList.contains("so")&&!sf.contains(e.target)&&!sb.contains(e.target))zet(false)});
+}
+
+// Filteren op de beginpagina
+var data=window.KAARTEN_DATA;if(!data)return;
+var raster=document.getElementById("raster"),meer=document.getElementById("meer"),teller=document.getElementById("teller");
+var vel={z:document.getElementById("f-zoek"),p:document.getElementById("f-prov"),t:document.getElementById("f-thema"),d:document.getElementById("f-periode")};
+var perPagina=%(pp)d,zichtbaar=perPagina,gefilterd=data;
+try{var q=new URLSearchParams(location.search).get("q");if(q)vel.z.value=q}catch(e){}
+function norm(s){return (s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")}
+function toon(){
+  raster.innerHTML="";
+  gefilterd.slice(0,zichtbaar).forEach(function(k){
+    var li=document.createElement("li");li.className="card";
+    li.innerHTML='<a href="/kaart/'+k.n+'/"><div class="ph"><img loading="lazy" src="'+k.i+'" alt="'+k.a+'"></div><h3>'+k.t+'</h3><p>'+k.m+'</p></a>'
+      +'<p class="pr">'+eur(k.p)+' <button type="button" class="qa" data-lijst="'+k.n+'" data-titel="'+k.a+'" data-prijs="'+k.p.toFixed(2)+'">'+(cfg.icoon||"")+'</button></p>';
+    raster.appendChild(li);
+  });
+  teller.textContent=gefilterd.length+(gefilterd.length==1?" kaart":" kaarten");
+  meer.style.display=gefilterd.length>zichtbaar?"inline-flex":"none";
+  balk();
+}
+function filter(){
+  var z=norm(vel.z.value).trim().split(/\s+/).filter(Boolean),p=vel.p.value,t=vel.t.value,d=vel.d.value;
+  gefilterd=data.filter(function(k){
+    if(p&&k.v!==p)return false;
+    if(t&&k.h.indexOf(t)<0)return false;
+    if(d&&k.d!==d)return false;
+    var s=norm(k.z);return z.every(function(w){return s.indexOf(w)>=0});
+  });
+  zichtbaar=perPagina;toon();
+}
+Object.keys(vel).forEach(function(k){vel[k].addEventListener("input",filter)});
+meer.addEventListener("click",function(){zichtbaar+=perPagina;toon()});
+filter();
+})();
+""" % {"pp": PER_PAGINA_INDEX}
+
+
+def maak_css():
+    return (ASSETS / "s.css").read_text(encoding="utf-8") + CSS_EXTRA
+
+
+# ---------- hulpfuncties ----------
+
+def esc(x):
+    return html.escape(str(x if x is not None else ""), quote=True)
+
+
+def slug(tekst):
+    """Zelfde functie als de boekenshop gebruikt voor de link naar een plaats (webshop/common.py)."""
+    from webshop.common import kaarten_slug
+    return kaarten_slug(tekst)
+
+
+def euro(x):
+    return "€ " + f"{float(x):.2f}".replace(".", ",")
+
+
+def json_in_script(obj):
+    """JSON veilig in een <script>-blok (zonder dat een titel het blok kan afsluiten)."""
+    return json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
+
+
+# ---------- gegevens ----------
+
+def lees_kaarten(conn):
+    # Het controlegetal van de scans staat opgeslagen bij de kaart (kaarten_hash.sql); zonder die kolommen rekent de database het uit.
+    for hv, ha in (("COALESCE(k.voorkant_md5, md5(k.voorkant))", "COALESCE(k.achterkant_md5, md5(k.achterkant))"),
+                   ("md5(k.voorkant)", "md5(k.achterkant)")):
+        try:
+            return _lees_kaarten(conn, hv, ha)
+        except Exception as exc:
+            conn.rollback()
+            if "md5" not in str(exc):
+                raise
+    raise RuntimeError("kaarten lezen mislukt")
+
+
+def _lees_kaarten(conn, hv, ha):
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT k.kaartnummer, btrim(k.titel) AS titel, k.provincie, pl.naam AS plaats, k.periode, k.jaar_uitgave,
+                   k.beschreven, k.gelopen, k.stempeldoordruk, k.kleur, k.prijs, k.amount, k.opmerking,
+                   (SELECT CASE WHEN COALESCE(u.plaats, '') <> '' THEN u.naam || '; ' || u.plaats ELSE u.naam END
+                    FROM kaart_uitgevers u WHERE u.id = k.uitgever_id) AS uitgever,
+                   COALESCE((SELECT array_agg(t.thema ORDER BY t.is_hoofd DESC, t.thema) FROM kaart_thema_koppeling t
+                             WHERE t.kaartnummer = k.kaartnummer), ARRAY[]::text[]) AS themas,
+                   __HV__ AS hv, __HA__ AS ha
+            FROM kaarten k
+            LEFT JOIN kaart_plaatsen pl ON pl.id = k.plaats_id
+            WHERE COALESCE(btrim(k.titel), '') <> '' AND k.prijs IS NOT NULL AND COALESCE(k.amount, 0) > 0
+              AND k.voorkant IS NOT NULL AND k.achterkant IS NOT NULL
+            ORDER BY k.created_at DESC, k.kaartnummer DESC
+            """.replace("__HV__", hv).replace("__HA__", ha)
+        )
+        kaarten = [dict(r) for r in cur.fetchall()]
+        cur.execute("SELECT naam FROM kaart_perioden ORDER BY volgorde, naam")
+        perioden = [r["naam"] for r in cur.fetchall()]
+        cur.execute("SELECT naam FROM kaart_provincies ORDER BY volgorde, naam")
+        provincies = [r["naam"] for r in cur.fetchall()]
+    # De winkelwagen van severein.nl heeft een numeriek id per kaart nodig (webshop/common.py): een kaartnummer dat niet in het
+    # patroon 260112_01 past, kan niet besteld worden en blijft dus buiten de etalage.
+    from webshop.common import kaart_id, kaart_thumb_rel
+    overgeslagen = [k["kaartnummer"] for k in kaarten if kaart_id(k["kaartnummer"]) is None]
+    if overgeslagen:
+        print("Overgeslagen (kaartnummer past niet in het patroon 260112_01 of 20260112_01): " + ", ".join(overgeslagen))
+    kaarten = [k for k in kaarten if kaart_id(k["kaartnummer"]) is not None]
+    gezien = {}
+    for k in kaarten:   # 260112_01 en 20260112_01 geven hetzelfde id: de tweede overslaan zodat ze elkaar niet overschrijven
+        i = kaart_id(k["kaartnummer"])
+        if i in gezien:
+            print(f"Let op: {k['kaartnummer']} heeft hetzelfde id als {gezien[i]}, overgeslagen.")
+        gezien.setdefault(i, k["kaartnummer"])
+    kaarten = [k for k in kaarten if gezien[kaart_id(k["kaartnummer"])] == k["kaartnummer"]]
+    for k in kaarten:
+        k["themas"] = list(k["themas"] or [])
+        k["prijs"] = float(k["prijs"])
+        k["img_v"] = f"i/{k['kaartnummer']}-v-{k['hv'][:8]}.webp"
+        k["img_vt"] = kaart_thumb_rel(k["kaartnummer"], k["hv"])   # zelfde naam als in de catalogus van de boekenshop
+        k["img_a"] = f"i/{k['kaartnummer']}-a-{k['ha'][:8]}.webp"
+    return kaarten, perioden, provincies
+
+
+def opruimen_nulvoorraad(conn, uitvoeren, dagen=21, log=print):
+    """
+    Kaarten die al ruim `dagen` dagen voorraad 0 hebben (bestelproces en eventueel retour zijn dan voorbij) worden
+    helemaal verwijderd, met scans en thema's. Dat is definitief. Zonder kolom nul_sinds (zie kaarten_opruimen.sql)
+    gebeurt er niets. Kaarten zonder titel (nog in de wachtrij) worden nooit aangeraakt.
+    """
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT kaartnummer, btrim(titel) FROM kaarten
+                   WHERE COALESCE(amount, 0) = 0 AND nul_sinds IS NOT NULL
+                     AND nul_sinds < now() - make_interval(days => %(d)s)
+                     AND COALESCE(btrim(titel), '') <> ''
+                   ORDER BY kaartnummer""", {"d": dagen})
+            rijen = cur.fetchall()
+    except Exception as error:
+        conn.rollback()
+        log(f"Opruimen overgeslagen ({type(error).__name__}): draai eerst kaarten_opruimen.sql.")
+        return 0
+    if not rijen:
+        log(f"Opruimen: geen kaarten met voorraad 0 sinds meer dan {dagen} dagen.")
+        return 0
+    nummers = [r[0] for r in rijen]
+    for nr, titel in rijen:
+        log(f"{'Verwijderd' if uitvoeren else 'Zou verwijderen'}: kaart {nr} ({titel})")
+    if uitvoeren:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM kaart_thema_koppeling WHERE kaartnummer = ANY(%(n)s)", {"n": nummers})
+            cur.execute("DELETE FROM kaarten WHERE kaartnummer = ANY(%(n)s)", {"n": nummers})
+        conn.commit()
+    return len(nummers)
+
+
+def boeken_per_plaats(conn):
+    """Aantal boeken in de boekenshop per plaats (categorie 3, kommagescheiden), genormaliseerd: {'alkmaar': 3}. Leeg bij een fout."""
+    from webshop.common import norm
+    tel = {}
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT category3 FROM books
+                WHERE COALESCE(amount, 0) > 0 AND COALESCE(pending_create, FALSE) = FALSE AND COALESCE(queued, FALSE) = FALSE
+                  AND price IS NOT NULL AND price > 0 AND COALESCE(title, '') <> '' AND COALESCE(btrim(category3), '') <> ''
+                """
+            )
+            for r in cur.fetchall():
+                for naam in {norm(x) for x in (r["category3"] or "").split(",")}:
+                    if naam:
+                        tel[naam] = tel.get(naam, 0) + 1
+    except Exception as exc:
+        conn.rollback()
+        print(f"Boeken per plaats overgeslagen: {exc}")
+    return tel
+
+
+def kruisverkoop(plaats, cfg):
+    """Verwijzing naar boeken over dezelfde plaats in de boekenshop (alleen als die er zijn)."""
+    if not plaats:
+        return ""
+    from webshop.common import norm
+    n = (cfg.get("boeken_plaats") or {}).get(norm(plaats), 0)
+    if n < 1:
+        return ""
+    url = f"{BOEKENSHOP}/zoeken/?plaats={quote(plaats)}"
+    if n == 1:
+        tekst = (f"Misschien ben je ook geïnteresseerd in een boek over {esc(plaats)}. "
+                 f'Klik <a href="{esc(url)}">hier</a> om hem te bekijken in de boekenafdeling van mijn webshop!')
+    else:
+        tekst = (f"Misschien ben je ook geïnteresseerd in boeken over {esc(plaats)}. "
+                 f'Klik <a href="{esc(url)}">hier</a> om ze alle {n} te bekijken in de boekenafdeling van mijn webshop!')
+    return f'<div class="xsell"><p>{tekst}</p></div>'
+
+
+def maak_afbeeldingen(conn, kaarten, dist, aanwezig, log=print):
+    """Zet alleen de afbeeldingen die nog niet op de server staan (de hash zit in de bestandsnaam) in dist; geeft de al aanwezige terug."""
+    from PIL import Image, ImageOps
+
+    def webp(data, px, pad):
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(bytes(data)))).convert("RGB")
+        img.thumbnail((px, px))
+        pad.parent.mkdir(parents=True, exist_ok=True)
+        img.save(pad, "WEBP", quality=82, method=4)
+
+    behouden, nieuw = [], 0
+    with conn.cursor() as cur:
+        for k in kaarten:
+            nodig = [k["img_v"], k["img_vt"], k["img_a"]]
+            if all(r in aanwezig for r in nodig):
+                behouden += nodig
+                continue
+            cur.execute("SELECT voorkant, achterkant FROM kaarten WHERE kaartnummer = %s", (k["kaartnummer"],))
+            rij = cur.fetchone()
+            webp(rij["voorkant"], DETAIL_PX, dist / k["img_v"])
+            webp(rij["voorkant"], THUMB_PX, dist / k["img_vt"])
+            webp(rij["achterkant"], DETAIL_PX, dist / k["img_a"])
+            nieuw += 1
+    log(f"Afbeeldingen: {nieuw} kaarten nieuw omgezet, {len(behouden) // 3} stonden er al.")
+    return behouden
+
+
+# ---------- pagina's ----------
+
+def _aantal_kaarten(n):
+    return "1 oude ansichtkaart" if n == 1 else f"{n} oude ansichtkaarten"
+
+
+def pagina(titel, beschrijving, pad, body, cfg, extra_head="", extra_script=""):
+    from webshop import i18n
+    from webshop.icons import icon
+    robots = "" if cfg["indexeren"] else '<meta name="robots" content="noindex">\n'
+    canoniek = cfg["base"] + pad
+    instelling = json_in_script({"winkelwagen": BOEKENSHOP + "/winkelwagen/", "icoon": icon("cart_arrow_down")})
+    logo = cfg.get("logo")
+    merk = (f'<img src="/{logo[0]}" width="{logo[1]}" height="{logo[2]}" alt="{esc(cfg["naam"])}">' if logo else esc(cfg["naam"]))
+    keur = ""
+    if cfg.get("keur"):
+        kf, ki = cfg["keur"]["full"], cfg["keur"]["icon"]
+        keur = (f'<a class="keur" href="{KEUR_URL}" target="_blank" rel="noopener" title="WebwinkelKeur" aria-label="WebwinkelKeur">'
+                f'<img class="kf" src="/{kf[0]}" width="{kf[1]}" height="{kf[2]}" alt="WebwinkelKeur">'
+                f'<img class="ki" src="/{ki[0]}" width="{ki[1]}" height="{ki[2]}" alt=""></a>')
+    promo = f'<div class="promo">{esc(cfg["promo"])}</div>' if cfg.get("promo") else ""
+    t = lambda sleutel: esc(i18n.t(sleutel, "nl"))
+    tabs = (f'<nav class="shops" aria-label="{t("p_tabs")}"><a href="{BOEKENSHOP}/">{t("p_tab_books")}</a>'
+            f'<a href="/" aria-current="page">{t("p_tab_cards")}</a></nav>')
+    kop = (f'<body>{promo}{tabs}<header><a class="brand" href="/">{merk}</a>'
+           f'<a href="/" id="sbtn" class="sbtn" aria-label="{t("p_search")}" aria-controls="sform" aria-expanded="false">{icon("search")}</a>'
+           f'<form id="sform" action="/" method="get" role="search">'
+           f'<input type="search" name="q" placeholder="{t("p_search_ph_cards")}" aria-label="{t("p_search")}" minlength="2" required>'
+           f'<button type="submit" aria-label="{t("p_search_btn")}" title="{t("p_search_btn")}">{icon("search")}</button>'
+           f'<button type="button" class="sclose ghost" aria-label="{t("p_close")}">{icon("close")}</button></form>'
+           f'<a href="{BOEKENSHOP}/winkelwagen/" id="cartlink" class="il" rel="nofollow">{icon("cart")}<span id="cartlabel">{t("p_cart")}</span><span id="cartn" class="cn"></span></a>{keur}</header><main>')
+    wwk_widget, scripts_wwk = "", ""
+    if cfg.get("wwk_id"):
+        wwk_widget = ('<span class="wwk-w wwk-d"><valued-widget layout="rating" size="small" align="right" star-color="green" theme="dark"></valued-widget></span>'
+                      '<span class="wwk-w wwk-m"><valued-widget layout="rating" size="small" align="left" star-color="green" theme="dark"></valued-widget></span>')
+        scripts_wwk = ('<script>_webwinkelkeur_sidebar=false;_webwinkelkeur_tooltip=false;_webwinkelkeur_mobile="none";</script>'
+                       '<script>(function(n,r){var e=document.createElement("script");e.async=!0,e.src=n+"/sidebar.js?id="+r+"&c="+c(10,r);'
+                       'var t=document.getElementsByTagName("script")[0];t.parentNode.insertBefore(e,t);'
+                       'function c(s,i){var o=Date.now(),a=s*6e4,_=(Math.sin(i)||0)*a;return Math.floor((o+_)/a)}})'
+                       f'("https://dashboard.webwinkelkeur.nl",{int(cfg["wwk_id"])});</script>')
+    voet = (f'</main><footer><a href="{BOEKENSHOP}/voorwaarden/" class="il">{icon("info")}{t("p_terms")}</a>'
+            f'<a href="{BOEKENSHOP}/klachten/" class="il">{icon("gauge_low")}{t("p_complaints")}</a>'
+            f'<a href="{BOEKENSHOP}/privacy/" class="il">{icon("privacy")}{t("p_privacy")}</a>'
+            f'<a href="{BOEKENSHOP}/contact/" class="il">{icon("account_details")}{t("p_contact")}</a>'
+            f'<span class="il">{icon("copyright")}2001-{cfg["jaar"]}, {esc(cfg["copyright"])}</span>{wwk_widget}</footer>')
+    return f"""<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+{robots}<title>{esc(titel)}</title>
+<meta name="description" content="{esc(beschrijving)}">
+<link rel="canonical" href="{esc(canoniek)}">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/{cfg['css']}">
+{extra_head}</head>
+{kop}
+{body}
+{voet}
+<div id="lijstbalk"><div class="in"><span class="aantal"></span>
+<span><button class="btn licht" id="leeg" type="button">Leegmaken</button> <a class="btn bestel" href="#">Naar de winkelwagen en afrekenen</a></span></div></div>
+<script>window.KAARTEN={instelling};</script>
+{extra_script}<script src="/{cfg['js']}"></script>
+{scripts_wwk}</body>
+</html>
+"""
+
+
+def kaartje(k):
+    from webshop.icons import icon
+    meta = " · ".join(x for x in (k["plaats"], k["provincie"]) if x)
+    nr = esc(k["kaartnummer"])
+    return (f'<li class="card"><a href="/kaart/{nr}/"><div class="ph"><img loading="lazy" src="/{esc(k["img_vt"])}" alt="{esc(k["titel"])}"></div>'
+            f'<h3>{esc(k["titel"])}</h3><p>{esc(meta)}</p></a><p class="pr">{euro(k["prijs"])} '
+            f'<button type="button" class="qa" data-lijst="{nr}" data-titel="{esc(k["titel"])}" data-prijs="{k["prijs"]:.2f}" '
+            f'title="In winkelwagen" aria-label="In winkelwagen">{icon("cart_arrow_down")}</button></p></li>')
+
+
+def lijstpagina(titel, intro, kaarten, pad, cfg, plaats=None):
+    raster = "\n".join(kaartje(k) for k in kaarten)
+    body = (f"<h1>{esc(titel)}</h1>\n<p class=\"intro\">{esc(intro)}</p>\n{kruisverkoop(plaats, cfg)}\n<ul class=\"grid kgrid\">\n{raster}\n</ul>\n"
+            f"<p><a href=\"/\">&larr; Alle kaarten</a></p>")
+    return pagina(f"{titel} | Oude ansichtkaarten", intro, pad, body, cfg)
+
+
+def detailpagina(k, alle, cfg):
+    from webshop.icons import icon
+    rijen = []
+
+    def rij(naam, waarde, link=None):
+        if waarde:
+            inhoud = f'<a href="{link}">{esc(waarde)}</a>' if link else esc(waarde)
+            rijen.append(f"<tr><td>{esc(naam)}</td><td>{inhoud}</td></tr>")
+
+    rij("Kaartnummer", k["kaartnummer"])
+    if k["plaats"]:
+        rij("Plaats", k["plaats"], f"/plaats/{slug(k['plaats'])}/")
+    if k["provincie"]:
+        rij("Provincie", k["provincie"], f"/provincie/{slug(k['provincie'])}/")
+    if k["periode"]:
+        rij("Periode", k["periode"], f"/periode/{slug(k['periode'])}/")
+    if k["jaar_uitgave"]:
+        rij("Jaar", k["jaar_uitgave"])
+    rij("Uitgever", k["uitgever"])
+    rij("Kleur", (k["kleur"] or "").capitalize())
+    rij("Beschreven", "Ja" if k["beschreven"] else "Nee")
+    rij("Gelopen", "Ja" if k["gelopen"] else "Nee")
+    if k["stempeldoordruk"]:
+        rij("Stempeldoordruk", "Ja")
+    themas = "".join(f'<a href="/thema/{slug(t)}/">{esc(t)}</a>' for t in k["themas"])
+    opm = f'<p>{esc(k["opmerking"])}</p>' if k["opmerking"] else ""
+    kruimel = '<a href="/">Alle kaarten</a>'
+    if k["provincie"]:
+        kruimel += f' › <a href="/provincie/{slug(k["provincie"])}/">{esc(k["provincie"])}</a>'
+    if k["plaats"]:
+        kruimel += f' › <a href="/plaats/{slug(k["plaats"])}/">{esc(k["plaats"])}</a>'
+    gelijk = [x for x in alle if x["kaartnummer"] != k["kaartnummer"] and k["plaats"] and x["plaats"] == k["plaats"]][:6]
+    meer = ""
+    if gelijk:
+        meer = f'<h2>Meer uit {esc(k["plaats"])}</h2>\n<ul class="grid kgrid">\n' + "\n".join(kaartje(x) for x in gelijk) + "\n</ul>"
+    body = f"""<p class="klein">{kruimel}</p>
+<div class="detail">
+<div><img src="/{esc(k['img_v'])}" alt="{esc(k['titel'])}, voorkant"><img src="/{esc(k['img_a'])}" alt="{esc(k['titel'])}, achterkant" loading="lazy"></div>
+<div>
+<h1>{esc(k['titel'])}</h1>
+<div class="prijs">{euro(k['prijs'])}</div>
+<p><button class="btn" type="button" data-lijst="{esc(k['kaartnummer'])}" data-titel="{esc(k['titel'])}" data-prijs="{k['prijs']:.2f}">{icon("cart_arrow_down")}<span>In winkelwagen</span></button></p>
+<p class="klein">De prijs is een vaste prijs, biedingen worden niet geaccepteerd. De getoonde voor- en achterkant kunnen in werkelijkheid licht afwijken qua kleur of tint door beperkingen van de scan- en weergavetechnieken. Verzendkosten zijn {esc(cfg['verzending'])} binnen Nederland, ongeacht het aantal kaarten (bij een bestelling met boeken geldt het hoogste tarief, niet opgeteld). Kaarten worden verstuurd met kartonnen bescherming in de envelop en altijd weggebracht naar een PostNL-punt en nooit naar een buitenbus in verband met weersinvloeden en kans op vandalisme.</p>
+<table>{''.join(rijen)}</table>
+<div class="tags">{themas}</div>
+{opm}
+{kruisverkoop(k["plaats"], cfg)}
+</div></div>
+{meer}"""
+    beschrijving = (f"{k['titel']}: oude ansichtkaart" + (f" uit {k['plaats']}" if k["plaats"] else "")
+                    + (f", {k['periode']}" if k["periode"] else "") + f". {euro(k['prijs'])}.")
+    product = {
+        "@context": "https://schema.org", "@type": "Product", "name": k["titel"], "sku": k["kaartnummer"],
+        "image": [cfg["base"] + "/" + k["img_v"], cfg["base"] + "/" + k["img_a"]], "description": beschrijving,
+        "offers": {"@type": "Offer", "priceCurrency": "EUR", "price": f"{k['prijs']:.2f}",
+                   "availability": "https://schema.org/InStock", "itemCondition": "https://schema.org/UsedCondition",
+                   "url": f"{cfg['base']}/kaart/{k['kaartnummer']}/"},
+    }
+    head = f'<script type="application/ld+json">{json_in_script(product)}</script>\n'
+    return pagina(f"{k['titel']} | Oude ansichtkaarten", beschrijving, f"/kaart/{k['kaartnummer']}/", body, cfg, extra_head=head)
+
+
+def indexpagina(kaarten, perioden, provincies, cfg):
+    aanwezig_prov = [p for p in provincies if any(k["provincie"] == p for k in kaarten)]
+    themas = sorted({t for k in kaarten for t in k["themas"]}, key=str.lower)
+    aanwezig_per = [p for p in perioden if any(k["periode"] == p for k in kaarten)]
+
+    def opties(lijst):
+        return "".join(f'<option value="{esc(x)}">{esc(x)}</option>' for x in lijst)
+
+    data = [{"n": k["kaartnummer"], "t": esc(k["titel"]), "a": esc(k["titel"]), "i": "/" + k["img_vt"], "p": k["prijs"],
+             "m": esc(" · ".join(x for x in (k["plaats"], k["provincie"]) if x)), "v": k["provincie"] or "",
+             "d": k["periode"] or "", "h": k["themas"],
+             "z": " ".join([k["titel"], k["plaats"] or "", k["provincie"] or "", k["opmerking"] or "", k["uitgever"] or ""] + k["themas"])}
+            for k in kaarten]
+    statisch = "\n".join(kaartje(k) for k in kaarten[:PER_PAGINA_INDEX])
+    body = f"""<h1>Oude ansichtkaarten</h1>
+<p class="intro">Stads- en dorpsgezichten, klederdrachten, kerken, spoor- en tramwegen en nog veel meer: echte oude ansichtkaarten. Voor de verzamelaar of gewoon voor wie van geschiedenis houdt.</p>
+<div class="filters">
+<input id="f-zoek" type="search" placeholder="Zoek in kaarten">
+<select id="f-prov"><option value="">Alle provincies</option>{opties(aanwezig_prov)}</select>
+<select id="f-thema"><option value="">Alle thema's</option>{opties(themas)}</select>
+<select id="f-periode"><option value="">Alle perioden</option>{opties(aanwezig_per)}</select>
+</div>
+<p class="klein" id="teller">{len(kaarten)} kaarten</p>
+<ul class="grid kgrid" id="raster">
+{statisch}
+</ul>
+<p><button class="btn licht" id="meer" type="button" style="display:none">Toon meer kaarten</button></p>
+{over_mij(cfg)}"""
+    script = f"<script>window.KAARTEN_DATA={json_in_script(data)};</script>\n"
+    return pagina("Oude ansichtkaarten | Severein",
+                  "Stads- en dorpsgezichten, klederdrachten, kerken, spoor- en tramwegen en nog veel meer: echte oude ansichtkaarten",
+                  "/", body, cfg, extra_script=script)
+
+
+OVER_MIJ = (
+    "Ik ben Bart Severein. Ik verzamel sinds mijn vroege jeugd ansichtkaarten, eerst met als thema autobussen maar al heel lang luchtfotokaarten. "
+    "Het verzamelen van kaarten zit mij in het bloed: mijn ouders waren de helaas inmiddels overleden Gerrit en Fien, de bekende verzamelaars van "
+    "spoor- en tramwegen die sinds 1962 bijna wekelijks markten en ruilbeurzen bezochten. Een flink deel van mijn aanbod in deze webshop zijn dan ook "
+    "de vele ruilkaarten die ik van ze heb mogen erven. Maar door mijn brede netwerk van andere kaartenliefhebbers groeit het aanbod ook langs andere "
+    "wegen. Kom gerust regelmatig terug: duizenden kaarten toevoegen kost tijd maar wellicht voeg ik de parels toe die jij zoekt!"
+)
+
+
+def over_mij(cfg):
+    from webshop import i18n
+    return (f'<section class="aboutme"><h2>{esc(i18n.t("p_about_me", "nl"))}</h2><p>{esc(OVER_MIJ)}</p>'
+            f'<p>Naast ansichtkaarten verkoop ik ook boeken, die vind je in de <a href="{BOEKENSHOP}/">boekenafdeling</a> van mijn webshop.</p></section>')
+
+
+def schrijf_huisstijl(dist, cfg):
+    """Logo, keurmerk en favicons van de boekenshop mee in de kaartenwinkel (zelfde huisstijl). Zet ze ook in cfg."""
+    from PIL import Image
+
+    def schrijf(rel, data):
+        pad = dist / rel
+        pad.parent.mkdir(parents=True, exist_ok=True)
+        pad.write_bytes(data)
+
+    cfg["logo"], cfg["keur"] = None, None
+    f = ASSETS / "logo.png"
+    if f.exists():
+        src = f.read_bytes()
+        naam = f"logo.{hashlib.sha1(src).hexdigest()[:8]}.png"
+        schrijf(naam, src)
+        with Image.open(f) as im:
+            cfg["logo"] = (naam, im.size[0], im.size[1])
+    kf, ki = ASSETS / "webkeur.png", ASSETS / "webkeur-icon.png"
+    if kf.exists() and ki.exists():
+        keur = {}
+        for sleutel, bestand, stam in (("full", kf, "webkeur"), ("icon", ki, "webkeur-icon")):
+            src = bestand.read_bytes()
+            naam = f"{stam}.{hashlib.sha1(src).hexdigest()[:8]}.png"
+            schrijf(naam, src)
+            with Image.open(bestand) as im:
+                keur[sleutel] = (naam, im.size[0], im.size[1])
+        cfg["keur"] = keur
+    icoon = ASSETS / "icon.png"
+    if icoon.exists():
+        with Image.open(icoon) as im:
+            im = im.convert("RGBA")
+            for maat, naam in ((48, "icon-48.png"), (192, "icon-192.png"), (180, "apple-touch-icon.png")):
+                buf = io.BytesIO()
+                im.resize((maat, maat), Image.LANCZOS).save(buf, "PNG", optimize=True)
+                schrijf(naam, buf.getvalue())
+            buf = io.BytesIO()
+            im.save(buf, "ICO", sizes=[(16, 16), (32, 32), (48, 48)])
+            schrijf("favicon.ico", buf.getvalue())
+
+
+def bouw(kaarten, perioden, provincies, dist, cfg):
+    def schrijf(rel, tekst):
+        pad = dist / rel
+        pad.parent.mkdir(parents=True, exist_ok=True)
+        pad.write_text(tekst, encoding="utf-8")
+
+    schrijf("index.html", indexpagina(kaarten, perioden, provincies, cfg))
+    urls = ["/"]
+    for k in kaarten:
+        schrijf(f"kaart/{k['kaartnummer']}/index.html", detailpagina(k, kaarten, cfg))
+        urls.append(f"/kaart/{k['kaartnummer']}/")
+
+    def groepeer(waarden_van, soort, titel_van, intro_van, met_plaats=False):
+        groepen = defaultdict(list)
+        for k in kaarten:
+            for w in waarden_van(k):
+                if w:
+                    groepen[w].append(k)
+        for w, lijst in groepen.items():
+            pad = f"{soort}/{slug(w)}/"
+            schrijf(pad + "index.html", lijstpagina(titel_van(w), intro_van(w, len(lijst)), lijst, "/" + pad, cfg, plaats=w if met_plaats else None))
+            urls.append("/" + pad)
+
+    groepeer(lambda k: [k["provincie"]], "provincie", lambda w: f"Oude ansichtkaarten uit {w}",
+             lambda w, n: f"{_aantal_kaarten(n)} uit de provincie {w}, met voor- en achterkant.")
+    groepeer(lambda k: [k["plaats"]], "plaats", lambda w: f"Oude ansichtkaarten van {w}",
+             lambda w, n: f"{_aantal_kaarten(n)} van {w}, met voor- en achterkant.", met_plaats=True)
+    groepeer(lambda k: k["themas"], "thema", lambda w: f"Oude ansichtkaarten: {w}",
+             lambda w, n: f"{_aantal_kaarten(n)} met het thema {w}, met voor- en achterkant.")
+    groepeer(lambda k: [k["periode"]], "periode", lambda w: f"Oude ansichtkaarten uit de periode {w}",
+             lambda w, n: f"{_aantal_kaarten(n)} uit de periode {w}, met voor- en achterkant.")
+
+    if cfg["indexeren"]:
+        sitemap = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+        sitemap += [f"<url><loc>{esc(cfg['base'] + u)}</loc></url>" for u in urls]
+        sitemap.append("</urlset>")
+        schrijf("sitemap.xml", "\n".join(sitemap) + "\n")
+        schrijf("robots.txt", f"User-agent: *\nAllow: /\nSitemap: {cfg['base']}/sitemap.xml\n")
+    else:
+        schrijf("robots.txt", "User-agent: *\nDisallow: /\n")
+    return len(urls)
+
+
+def maak_cfg():
+    verzending = (os.environ.get("WEBSHOP_POSTCARD_SHIPPING") or "2.80/4.22").replace(",", ".").split("/")[0]
+    css = maak_css()
+    css_naam = "s." + hashlib.sha1(css.encode()).hexdigest()[:8] + ".css"
+    js_naam = "c." + hashlib.sha1(JS.encode()).hexdigest()[:8] + ".js"
+    try:
+        vanaf = int((os.environ.get("WEBSHOP_FREE_SHIPPING_FROM_CENTS") or "0").strip() or 0)
+    except ValueError:
+        vanaf = 0
+    promo = f"Gratis verzending in Nederland vanaf € {vanaf // 100}" if vanaf >= 100 else ""
+    return {
+        "base": (os.environ.get("KAARTEN_BASE_URL") or "https://kaarten.severein.nl").rstrip("/"),
+        "indexeren": (os.environ.get("KAARTEN_INDEXEREN") or "").strip().lower() in ("ja", "yes", "true", "1"),
+        "verzending": euro(float(verzending)),
+        "css": css_naam, "js": js_naam, "css_tekst": css,
+        "naam": os.environ.get("WEBSHOP_NAME") or "Severein",
+        "copyright": "Severein",
+        "jaar": max(2027, __import__("datetime").date.today().year),   # alvast 2027 in de footer
+        "wwk_id": (os.environ.get("WEBWINKELKEUR_ID") or "").strip(),
+        "promo": promo,
+    }
+
+
+def main(argv):
+    execute = len(argv) > 1 and argv[1].lower() in ("ja", "yes", "true", "1")
+    overwrite = "overschrijven" in [a.lower() for a in argv[2:]]
+    root = (os.environ.get("KAARTEN_SFTP_ROOT") or "").strip()
+    if not root:
+        print("KAARTEN_SFTP_ROOT ontbreekt (verwacht: /var/www/kaarten.severeinservices.nl). Gestopt, er is niets gedaan.")
+        return 2
+    os.environ["WEBSHOP_SFTP_ROOT"] = root   # connect_from_env leest deze
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from db import get_connection
+    from webshop.deploy import connect_from_env, deploy, read_manifest
+
+    cfg = maak_cfg()
+    remote = connect_from_env()
+    manifest = read_manifest(remote)
+    aanwezig = {rel for rel in manifest if rel.startswith("i/")}
+
+    dist = Path(tempfile.mkdtemp(prefix="kaarten_dist_"))
+    conn = get_connection()
+    try:
+        opruimen_nulvoorraad(conn, execute)
+        kaarten, perioden, provincies = lees_kaarten(conn)
+        print(f"{len(kaarten)} kaarten staan te koop (titel, prijs, voorraad en beide scans).")
+        if not kaarten:
+            print("Geen kaarten om te publiceren: gestopt, zodat de huidige site niet leeg wordt gemaakt.")
+            return 3
+        cfg["boeken_plaats"] = boeken_per_plaats(conn)
+        behouden = maak_afbeeldingen(conn, kaarten, dist, aanwezig, log=print)
+    finally:
+        conn.close()
+    (dist / cfg["css"]).write_text(cfg["css_tekst"], encoding="utf-8")
+    schrijf_huisstijl(dist, cfg)
+    (dist / cfg["js"]).write_text(JS, encoding="utf-8")
+    aantal = bouw(kaarten, perioden, provincies, dist, cfg)
+    print(f"Gebouwd: {aantal} pagina's; indexeren door Google: {'ja' if cfg['indexeren'] else 'nee (noindex)'}. Doelmap op de server: {root}")
+
+    # Afbeeldingen die er al staan zijn niet opnieuw gebouwd: die niet als 'verouderd' verwijderen (alleen als de kaart er nog is).
+    result = deploy(remote, dist, mode="full", execute=execute, keep=behouden, allow_overwrite=overwrite, log=print)
+    print(result)
+    if not execute:
+        print("PROEFRUN: er is niets geüpload. Start opnieuw met echt_uitvoeren = ja.")
+    return 0 if not (execute and result.get("failed")) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

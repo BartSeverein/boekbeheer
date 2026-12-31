@@ -12,13 +12,18 @@ import re
 # Boeken hebben id's onder deze grens; kaart 260112_01 wordt 1_000_000_000 + 260112 * 1000 + 1.
 CARD_ID_BASE = 1_000_000_000
 # 260112_01 of 260112_001, en de oudere schrijfwijze zonder streepje: 25123001 (6 cijfers datum + 2 cijfers volgnummer).
-_KAARTNUMMER = re.compile(r"^(\d{6})(?:_(\d{2,3})|(\d{2}))$")
+# Nieuwe schrijfwijze met 4 cijfers jaar: 20260112_01 (zelfde id als 260112_01: het jaartal '20' valt weg).
+_KAARTNUMMER = re.compile(r"^(?:20)?(\d{6})_(\d{2,3})$|^(\d{6})(\d{2})$")
 
 
 def kaart_id(kaartnummer):
     """Numeriek id van een kaartnummer (YYMMDD_NN of YYMMDD_NNN), of None als het nummer niet in dat patroon past."""
     m = _KAARTNUMMER.match((kaartnummer or "").strip())
-    return CARD_ID_BASE + int(m.group(1)) * 1000 + int(m.group(2) or m.group(3)) if m else None
+    if not m:
+        return None
+    if m.group(1):
+        return CARD_ID_BASE + int(m.group(1)) * 1000 + int(m.group(2))
+    return CARD_ID_BASE + int(m.group(3)) * 1000 + int(m.group(4))
 
 
 def kaartnummer_uit_id(card_id):
