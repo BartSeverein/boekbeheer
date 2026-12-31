@@ -462,7 +462,7 @@ def detailpagina(k, alle, cfg):
 <h1>{esc(k['titel'])}</h1>
 <div class="prijs">{euro(k['prijs'])}</div>
 <p><button class="btn" type="button" data-lijst="{esc(k['kaartnummer'])}" data-titel="{esc(k['titel'])}" data-prijs="{k['prijs']:.2f}">{icon("cart_arrow_down")}<span>In winkelwagen</span></button></p>
-<p class="klein">Afrekenen doe je in de winkelwagen op severein.nl, eventueel samen met boeken. Kaarten worden in een stevige beschermende envelop verstuurd. Verzendkosten {esc(cfg['verzending'])} binnen Nederland, ongeacht het aantal kaarten (bij een bestelling met boeken geldt het hoogste tarief, niet opgeteld).</p>
+<p class="klein">De prijs is een vaste prijs, biedingen worden niet geaccepteerd. De getoonde voor- en achterkant kunnen in werkelijkheid licht afwijken qua kleur of tint door beperkingen van de scan- en weergavetechnieken. Verzendkosten zijn {esc(cfg['verzending'])} binnen Nederland, ongeacht het aantal kaarten (bij een bestelling met boeken geldt het hoogste tarief, niet opgeteld). Kaarten worden verstuurd met kartonnen bescherming in de envelop en altijd weggebracht naar een PostNL-punt en nooit naar een buitenbus in verband met weersinvloeden en kans op vandalisme.</p>
 <table>{''.join(rijen)}</table>
 <div class="tags">{themas}</div>
 {opm}
