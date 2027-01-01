@@ -50,6 +50,8 @@ jobs:
           WEBSHOP_NAME: ${{ secrets.WEBSHOP_NAME }}
           WEBSHOP_COPYRIGHT_NAME: ${{ secrets.WEBSHOP_COPYRIGHT_NAME }}
           WEBWINKELKEUR_ID: ${{ secrets.WEBWINKELKEUR_ID }}
+          WEBSHOP_DATA_KEY: ${{ secrets.WEBSHOP_DATA_KEY }}
+          WEBSHOP_BASE_URL: ${{ secrets.WEBSHOP_BASE_URL }}
           KAARTEN_SFTP_ROOT: ${{ secrets.KAARTEN_SFTP_ROOT }}
           WEBSHOP_SFTP_HOST: ${{ secrets.WEBSHOP_SFTP_HOST }}
           WEBSHOP_SFTP_PORT: ${{ vars.WEBSHOP_SFTP_PORT }}
