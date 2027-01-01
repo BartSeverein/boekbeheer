@@ -45,6 +45,7 @@ jobs:
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           KAARTEN_INDEXEREN: ${{ github.event.inputs.indexeren }}
+          KAARTEN_BING_VERIFICATIE: ${{ vars.KAARTEN_BING_VERIFICATIE }}
           WEBSHOP_POSTCARD_SHIPPING: ${{ vars.WEBSHOP_POSTCARD_SHIPPING }}
           WEBSHOP_FREE_SHIPPING_FROM_CENTS: ${{ vars.WEBSHOP_FREE_SHIPPING_FROM_CENTS }}
           WEBSHOP_NAME: ${{ secrets.WEBSHOP_NAME }}
