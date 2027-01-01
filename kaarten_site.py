@@ -310,6 +310,89 @@ def buren_per_plaatsnaam(conn):
     return uit
 
 
+def _norm_prov(t):
+    t = unicodedata.normalize("NFKD", (t or "").lower()).encode("ascii", "ignore").decode().replace("-", " ").strip()
+    return "friesland" if t == "fryslan" else t
+
+
+def geocodeer_plaats(naam, provincie):
+    """(lat, lon) van een plaats volgens PDOK Locatieserver (Kadaster), of None. Een plaats in 'Waddeneilanden' mag in elke provincie liggen."""
+    from urllib.parse import urlencode
+    from urllib.request import Request, urlopen
+    want = _norm_prov(provincie)
+    for fq, soorten in (("type:woonplaats", {"woonplaats"}), (None, {"woonplaats", "gemeente", "buurt", "wijk"})):
+        params = {"q": naam, "rows": 10, "fl": "type,provincienaam,centroide_ll"}
+        if fq:
+            params["fq"] = fq
+        try:
+            req = Request("https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?" + urlencode(params), headers={"User-Agent": "severein-kaarten/1.0"})
+            with urlopen(req, timeout=20) as r:
+                docs = json.loads(r.read().decode("utf-8")).get("response", {}).get("docs", [])
+        except Exception:
+            return None
+        for d in docs:
+            if d.get("type") not in soorten or not d.get("centroide_ll"):
+                continue
+            if want != "waddeneilanden" and _norm_prov(d.get("provincienaam")) != want:
+                continue
+            try:
+                lon, lat = d["centroide_ll"].replace("POINT(", "").replace(")", "").split()
+                return float(lat), float(lon)
+            except ValueError:
+                continue
+    return None
+
+
+def _afstand_km(a, b):
+    import math
+    p1, p2 = math.radians(a[0]), math.radians(b[0])
+    h = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(b[1] - a[1]) / 2) ** 2
+    return 12742 * math.asin(math.sqrt(h))
+
+
+def bereken_buren(conn, kaarten, geocoder=geocodeer_plaats, max_zoek=600, log=print):
+    """
+    {plaatsnaam: [buurnaam, ...]} (dichtstbijzijnde eerst): per plaats met kaarten de 10 dichtstbijzijnde andere plaatsen met kaarten binnen
+    25 km. Handmatig ingevulde buren (Kaartplaatsbeheer, tabel kaart_plaats_buren) gaan voor. De ligging van een nieuwe plaats wordt
+    eenmalig bij PDOK opgezocht en in kaart_plaatsen bewaard. Bij een fout (kolommen ontbreken, PDOK onbereikbaar) blijft het bij wat er is.
+    """
+    uit = {}
+    try:
+        namen = sorted({(k["plaats"], k["provincie"]) for k in kaarten if k["plaats"]})
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, provincie, naam, lat, lon FROM kaart_plaatsen")
+            alle = {(r["provincie"], r["naam"]): r for r in cur.fetchall()}
+            gezocht = nieuw = 0
+            for naam, prov in namen:
+                r = alle.get((prov, naam))
+                if not r or r["lat"] is not None or gezocht >= max_zoek:
+                    continue
+                gezocht += 1
+                punt = geocoder(naam, prov)
+                lat, lon = punt if punt else (0.0, 0.0)
+                cur.execute("UPDATE kaart_plaatsen SET lat = %s, lon = %s WHERE id = %s", (lat, lon, r["id"]))
+                r["lat"], r["lon"] = lat, lon
+                nieuw += bool(punt)
+                __import__("time").sleep(0.05)
+            conn.commit()
+            if gezocht:
+                log(f"Ligging van plaatsen opgezocht bij PDOK: {nieuw} gevonden, {gezocht - nieuw} niet gevonden.")
+        punten = {}
+        for naam, prov in namen:
+            r = alle.get((prov, naam))
+            if r and r["lat"] is not None and not (r["lat"] == 0 and r["lon"] == 0):
+                punten.setdefault(naam, (r["lat"], r["lon"]))
+        for naam, p in punten.items():
+            dichtbij = sorted((_afstand_km(p, q), n) for n, q in punten.items() if n != naam)
+            uit[naam] = [n for d, n in dichtbij if 0.05 < d <= 25][:10]
+    except Exception as exc:
+        conn.rollback()
+        log(f"Buren uit ligging overgeslagen: {exc}")
+    for naam, lijst in buren_per_plaatsnaam(conn).items():   # handmatig gaat voor
+        uit[naam] = lijst
+    return uit
+
+
 def kruisverkoop(plaats, cfg):
     """Verwijzing naar boeken over dezelfde plaats in de boekenshop (alleen als die er zijn)."""
     if not plaats:
@@ -436,6 +519,40 @@ def kaartje(k):
             f'title="In winkelwagen" aria-label="In winkelwagen">{icon("cart_arrow_down")}</button></p></li>')
 
 
+def _periodestukken(perioden, aanwezig):
+    """Perioden die aansluiten (in de volgorde van de lijst, zonder gat) worden één stuk: 'van voor 1904 tot en met 1939'.
+    Een periode die niet aansluit blijft zoals hij heet. Namen die niet als 'Voor 1904' of '1904-1919' te lezen zijn, blijven los."""
+    def lees(naam):
+        t = (naam or "").strip()
+        m = re.match(r"^voor\s+(\d{4})$", t, re.I)
+        if m:
+            return ("voor " + m.group(1), m.group(1))
+        m = re.match(r"^(\d{4})\s*[-–]\s*(\d{4})$", t)
+        return (m.group(1), m.group(2)) if m else None
+    runs, huidig = [], []
+    for p in perioden:
+        if p in aanwezig and lees(p):
+            huidig.append(p)
+            continue
+        if p in aanwezig:   # niet te lezen: los stuk
+            runs.append(huidig); huidig = []
+            runs.append([p])
+            continue
+        if huidig:
+            runs.append(huidig); huidig = []
+    if huidig:
+        runs.append(huidig)
+    uit = []
+    for r in runs:
+        if not r:
+            continue
+        if len(r) == 1:
+            uit.append(r[0][0].lower() + r[0][1:] if r[0].lower().startswith("voor ") else r[0])
+        else:
+            uit.append(f"van {lees(r[0])[0]} tot en met {lees(r[-1])[1]}")
+    return uit
+
+
 def _lijst_nl(woorden):
     woorden = list(woorden)
     return woorden[0] if len(woorden) == 1 else ", ".join(woorden[:-1]) + " en " + woorden[-1]
@@ -448,9 +565,10 @@ def _klein(t):
 def plaatstekst(plaats, lijst, alle, perioden, cfg):
     """(intro, extra_html) voor de pagina van een plaats: feiten uit de kaarten zelf, de provincie en de buurplaatsen waar ook kaarten van zijn."""
     delen = [f"Op dit moment heb ik {_aantal_kaarten(len(lijst))} van {plaats}"]
-    namen = [p for p in perioden if any(k["periode"] == p for k in lijst)]
-    if namen:
-        delen[0] += (" uit de periode " if len(namen) == 1 else " uit de periodes ") + _lijst_nl(namen)
+    aanwezig = {k["periode"] for k in lijst}
+    stukken = _periodestukken(perioden, aanwezig)
+    if stukken:
+        delen[0] += (" uit de periode " if len(stukken) == 1 else " uit de periodes ") + _lijst_nl(stukken)
     intro = delen[0] + "."
     tel = defaultdict(int)
     for k in lijst:
@@ -771,7 +889,7 @@ def main(argv):
             print("Geen kaarten om te publiceren: gestopt, zodat de huidige site niet leeg wordt gemaakt.")
             return 3
         cfg["boeken_plaats"] = boeken_per_plaats(conn)
-        cfg["buren"] = buren_per_plaatsnaam(conn)
+        cfg["buren"] = bereken_buren(conn, kaarten)
         behouden = maak_afbeeldingen(conn, kaarten, dist, aanwezig, log=print)
     finally:
         conn.close()
