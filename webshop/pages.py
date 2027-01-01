@@ -185,7 +185,7 @@ class Site:
         promo = f'<div class="promo">{esc(self.t("p_free_bar", amount=free))}</div>' if free else ""
         tabs = ""
         kb = (cfg.get("cards_base") or "").rstrip("/")
-        if kb:
+        if kb and self.lang == "nl":   # de kaartenshop is alleen in het Nederlands: in EN, DE en FR geen tabbalk
             tabs = (f'<nav class="shops" aria-label="{esc(self.t("p_tabs"))}"><a href="{self.L("/")}" aria-current="page">{esc(self.t("p_tab_books"))}</a>'
                     f'<a href="{esc(kb)}/">{esc(self.t("p_tab_cards"))}</a></nav>')
         switch = ""
