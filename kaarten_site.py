@@ -587,9 +587,6 @@ def plaatstekst(plaats, lijst, alle, perioden, cfg):
     intro += f" De prijs is {euro(prijzen[0])}." if prijzen[0] == prijzen[-1] else f" De prijzen liggen tussen {euro(prijzen[0])} en {euro(prijzen[-1])}."
     regels = [f"Ik voeg regelmatig nieuwe ansichtkaarten toe, laat je e-mailadres achter als je een bericht wil ontvangen als er iets nieuws van {esc(plaats)} bijkomt."]
     prov = next((k["provincie"] for k in lijst if k["provincie"]), None)
-    if prov:
-        n_prov = sum(1 for k in alle if k["provincie"] == prov)
-        regels.append(f'Meer kaarten uit de provincie: alle <a href="/provincie/{slug(prov)}/">oude ansichtkaarten uit {esc(prov)}</a> ({n_prov}).')
     aantal = defaultdict(int)
     for k in alle:
         if k["plaats"]:
@@ -597,7 +594,13 @@ def plaatstekst(plaats, lijst, alle, perioden, cfg):
     buren = [b for b in (cfg.get("buren") or {}).get(plaats, []) if aantal.get(b) and b != plaats]
     buren = sorted(buren, key=lambda b: (-aantal[b], buren.index(b)))[:5]   # de vijf met de meeste kaarten; bij gelijk aantal de dichtstbijzijnde
     if buren:
-        regels.append("Ook in de buurt: " + ", ".join(f'<a href="/plaats/{slug(b)}/">{esc(b)}</a> ({aantal[b]})' for b in buren) + ".")
+        regels.append("Bekijk ook oude ansichtkaarten uit " + _lijst_nl([f'<a href="/plaats/{slug(b)}/">{esc(b)}</a> ({aantal[b]})' for b in buren]) + ".")
+    if prov:
+        # alleen de andere kaarten: zonder die van deze plaats en zonder die van de hierboven genoemde buurplaatsen
+        n_ander = sum(1 for k in alle if k["provincie"] == prov and k["plaats"] != plaats and k["plaats"] not in buren)
+        if n_ander:
+            link = f'<a href="/provincie/{slug(prov)}/">{esc(prov)}</a> ({n_ander})'
+            regels.append(("Of alle andere kaarten uit " if buren else "Bekijk ook alle andere oude ansichtkaarten uit ") + link + ".")
     return intro, " " + " ".join(regels), meldformulier(plaats, f"/plaats/{slug(plaats)}/")
 
 
