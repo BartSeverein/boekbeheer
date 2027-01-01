@@ -36,7 +36,8 @@ zoek = st.text_input("Zoek een plaats", key="kp_zoek").strip().lower()
 getoond = [r for r in rijen if not zoek or zoek in r["naam"].lower()]
 met_kaarten = sum(1 for r in rijen if r["kaarten"])
 st.markdown(f"**{len(rijen)}** plaatsen in {provincie}, waarvan **{met_kaarten}** met kaarten.")
-st.dataframe([{"Plaats": r["naam"], "Kaarten": r["kaarten"], "Eiland": r["eiland"]} for r in getoond],
+buren = K.buren_per_plaats(provincie)
+st.dataframe([{"Plaats": r["naam"], "Kaarten": r["kaarten"], "Eiland": r["eiland"], "Buurplaatsen": "; ".join(buren.get(r["id"], []))} for r in getoond],
              width="stretch", hide_index=True, height=300)
 
 namen = {r["id"]: r["naam"] for r in rijen}
@@ -105,3 +106,48 @@ with st.expander("Provincie of gebied toevoegen (bijvoorbeeld Buitenland)"):
             st.error(str(exc))
         else:
             klaar(f"{nieuwe_prov.strip()} is toegevoegd. Kies het hierboven en voeg er plaatsen aan toe.")
+
+with st.expander("Buurplaatsen: exporteren en importeren"):
+    if not K.buren_tabel_aanwezig():
+        st.info("Voer eerst kaart_plaats_buren.sql uit in Supabase om buurplaatsen te kunnen bewaren.")
+    else:
+        st.caption(
+            "Exporteer alle plaatsen, vul in de kolom 'Buurplaatsen' de dichtstbijzijnde plaatsen in (gescheiden door een puntkomma, de "
+            "dichtstbijzijnde eerst) en importeer het bestand weer. De buren van elke plaats in het bestand worden vervangen; andere plaatsen "
+            "blijven zoals ze zijn. Een buur moet zelf ook in je lijst met plaatsen staan."
+        )
+        import csv
+        import io
+        uit = io.StringIO()
+        schrijver = csv.DictWriter(uit, fieldnames=["Plaats", "Buurplaatsen", "Provincie", "Kaarten"], delimiter=";")
+        schrijver.writeheader()
+        schrijver.writerows(K.plaatsen_export())
+        st.download_button("Exporteer alle plaatsen (CSV voor Excel)", data=("\ufeff" + uit.getvalue()).encode("utf-8"),
+                           file_name="kaartplaatsen.csv", mime="text/csv", key="kp_export")
+        bestand = st.file_uploader("Bestand met buurplaatsen (CSV of Excel)", type=["csv", "txt", "xlsx"], key="kp_import_bestand")
+        if bestand is not None and st.button("Importeren", key="kp_import"):
+            try:
+                if bestand.name.lower().endswith(".xlsx"):
+                    import openpyxl
+                    tabel = [[("" if c is None else str(c)) for c in rij] for rij in openpyxl.load_workbook(bestand, read_only=True).active.iter_rows(values_only=True)]
+                else:
+                    tekst = bestand.getvalue().decode("utf-8-sig", errors="replace")
+                    dialect = ";" if tekst.split("\n", 1)[0].count(";") >= tekst.split("\n", 1)[0].count(",") else ","
+                    tabel = list(csv.reader(io.StringIO(tekst), delimiter=dialect))
+                kop = [c.strip().lower() for c in (tabel[0] if tabel else [])]
+                if "plaats" in kop:
+                    i_pl, i_bu = kop.index("plaats"), (kop.index("buurplaatsen") if "buurplaatsen" in kop else 1)
+                    i_pv = kop.index("provincie") if "provincie" in kop else None
+                    data = tabel[1:]
+                else:
+                    i_pl, i_bu, i_pv, data = 0, 1, None, tabel
+                regels = [(r[i_pl] if len(r) > i_pl else "", r[i_bu] if len(r) > i_bu else "", (r[i_pv] if i_pv is not None and len(r) > i_pv else None) or None) for r in data]
+                uitslag = K.buren_importeren(regels)
+            except Exception as exc:
+                st.error(f"Importeren mislukt, er is niets veranderd: {exc}")
+            else:
+                st.success(f"{uitslag['plaatsen']} plaatsen bijgewerkt, {uitslag['koppelingen']} buurkoppelingen opgeslagen.")
+                if uitslag["onbekend"]:
+                    st.warning("Niet in je lijst met plaatsen (overgeslagen): " + ", ".join(uitslag["onbekend"][:60]) + (" ..." if len(uitslag["onbekend"]) > 60 else ""))
+                if uitslag["dubbelzinnig"]:
+                    st.warning("Naam komt in meer dan één provincie voor (overgeslagen; zet de provincie in kolom 'Provincie'): " + ", ".join(uitslag["dubbelzinnig"][:60]))
