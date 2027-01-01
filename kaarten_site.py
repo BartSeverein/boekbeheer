@@ -140,7 +140,7 @@ function toon(){
       +'<p class="pr">'+eur(k.p)+' <button type="button" class="qa" data-lijst="'+k.n+'" data-titel="'+k.a+'" data-prijs="'+k.p.toFixed(2)+'">'+(cfg.icoon||"")+'</button></p>';
     raster.appendChild(li);
   });
-  teller.textContent=gefilterd.length+(gefilterd.length==1?" kaart":" kaarten");
+  teller.textContent=gefilterd.length+(gefilterd.length==1?" kaart":" kaarten")+", laatst toegevoegd eerst";
   meer.style.display=gefilterd.length>zichtbaar?"inline-flex":"none";
   balk();
 }
@@ -653,25 +653,6 @@ def lijstpagina(titel, intro, kaarten, pad, cfg, plaats=None, extra="", formulie
     return pagina(f"{titel} | Oude ansichtkaarten", intro, pad, body, cfg)
 
 
-MAANDEN = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"]
-NIEUW_AANTAL = 48
-
-
-def _datum_nl(d):
-    return f"{d.day} {MAANDEN[d.month - 1]} {d.year}"
-
-
-def nieuwpagina(kaarten, cfg):
-    """Vaste pagina met de laatst toegevoegde kaarten (de lijst staat al op created_at, nieuwste eerst): een reden om terug te komen."""
-    nieuwste = kaarten[:NIEUW_AANTAL]
-    datum = next((k["created_at"] for k in nieuwste if k.get("created_at")), None)
-    intro = f"De {len(nieuwste)} laatst toegevoegde oude ansichtkaarten, de nieuwste eerst."
-    if datum:
-        intro += f" De laatste kaart kwam binnen op {_datum_nl(datum)}."
-    intro += " Ik voeg regelmatig nieuwe kaarten toe, dus kom gerust terug."
-    return lijstpagina("Nieuw binnen", intro, nieuwste, "/nieuw/", cfg)
-
-
 def detailpagina(k, alle, cfg):
     from webshop.icons import icon
     rijen = []
@@ -750,14 +731,13 @@ def indexpagina(kaarten, perioden, provincies, cfg):
     statisch = "\n".join(kaartje(k) for k in kaarten[:PER_PAGINA_INDEX])
     body = f"""<h1>Oude ansichtkaarten</h1>
 <p class="intro">Stads- en dorpsgezichten, klederdrachten, kerken, spoor- en tramwegen en nog veel meer: echte oude ansichtkaarten. Voor de verzamelaar of gewoon voor wie van geschiedenis houdt.</p>
-<p><a href="/nieuw/">Nieuw binnen: bekijk de laatst toegevoegde kaarten &rarr;</a></p>
 <div class="filters">
 <input id="f-zoek" type="search" placeholder="Zoek in kaarten">
 <select id="f-prov"><option value="">Alle provincies</option>{opties(aanwezig_prov)}</select>
 <select id="f-thema"><option value="">Alle thema's</option>{opties(themas)}</select>
 <select id="f-periode"><option value="">Alle perioden</option>{opties(aanwezig_per)}</select>
 </div>
-<p class="klein" id="teller">{len(kaarten)} kaarten</p>
+<p class="klein" id="teller">{len(kaarten)} kaarten, laatst toegevoegd eerst</p>
 <ul class="grid kgrid" id="raster">
 {statisch}
 </ul>
@@ -871,10 +851,9 @@ def bouw(kaarten, perioden, provincies, dist, cfg):
 
     schrijf("index.html", indexpagina(kaarten, perioden, provincies, cfg))
     schrijf("feed.txt", merchant_feed(kaarten, cfg))
-    schrijf("nieuw/index.html", nieuwpagina(kaarten, cfg))
     if cfg.get("indexnow_key"):
         schrijf(f"{cfg['indexnow_key']}.txt", cfg["indexnow_key"])   # IndexNow: bewijs dat deze site van ons is (de sleutel is niet geheim)
-    urls = ["/", "/nieuw/"]
+    urls = ["/"]
     nieuwste_dag = next((k["created_at"].date().isoformat() for k in kaarten if k.get("created_at")), None)
     for k in kaarten:
         schrijf(f"kaart/{k['kaartnummer']}/index.html", detailpagina(k, kaarten, cfg))
@@ -904,7 +883,7 @@ def bouw(kaarten, perioden, provincies, dist, cfg):
     if cfg["indexeren"]:
         sitemap = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
         sitemap += [f"<url><loc>{esc(cfg['base'] + u)}</loc>"
-                    + (f"<lastmod>{nieuwste_dag}</lastmod>" if nieuwste_dag and u in ("/", "/nieuw/") else "") + "</url>" for u in urls]
+                    + (f"<lastmod>{nieuwste_dag}</lastmod>" if nieuwste_dag and u == "/" else "") + "</url>" for u in urls]
         sitemap.append("</urlset>")
         schrijf("sitemap.xml", "\n".join(sitemap) + "\n")
         schrijf("robots.txt", f"User-agent: *\nAllow: /\nSitemap: {cfg['base']}/sitemap.xml\n")
