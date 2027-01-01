@@ -112,6 +112,10 @@ with st.expander("Buurplaatsen: exporteren en importeren"):
         st.info("Voer eerst kaart_plaats_buren.sql uit in Supabase om buurplaatsen te kunnen bewaren.")
     else:
         st.caption(
+            "Je hoeft hier niets in te vullen: de site zoekt de ligging van elke plaats zelf op (bij PDOK, het Kadaster) en toont bij elke plaats "
+            "de dichtstbijzijnde plaatsen waarvan je ook kaarten hebt. Gebruik dit alleen voor uitzonderingen: buren die je hier invult gaan voor."
+        )
+        st.caption(
             "Exporteer alle plaatsen, vul in de kolom 'Buurplaatsen' de dichtstbijzijnde plaatsen in (gescheiden door een puntkomma, de "
             "dichtstbijzijnde eerst) en importeer het bestand weer. De buren van elke plaats in het bestand worden vervangen; andere plaatsen "
             "blijven zoals ze zijn. Een buur moet zelf ook in je lijst met plaatsen staan."
