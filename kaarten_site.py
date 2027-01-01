@@ -167,6 +167,17 @@ def maak_css():
 
 # ---------- hulpfuncties ----------
 
+# Provincies met twee woorden staan in de database zoals KVR ze schrijft (zonder streepje), zodat een latere koppeling klopt.
+# Op de site tonen we de juiste spelling; adressen (slug) en filterwaarden blijven gebaseerd op de naam in de database.
+_PROV_TOON = {"noord holland": "Noord-Holland", "zuid holland": "Zuid-Holland", "noord brabant": "Noord-Brabant"}
+
+
+def prov_tekst(naam):
+    if not naam:
+        return naam
+    return _PROV_TOON.get(naam.strip().lower().replace("-", " "), naam)
+
+
 def esc(x):
     return html.escape(str(x if x is not None else ""), quote=True)
 
@@ -544,7 +555,7 @@ def pagina(titel, beschrijving, pad, body, cfg, extra_head="", extra_script="", 
 
 def kaartje(k):
     from webshop.icons import icon
-    meta = " · ".join(x for x in (k["plaats"], k["provincie"]) if x)
+    meta = " · ".join(x for x in (k["plaats"], prov_tekst(k["provincie"])) if x)
     nr = esc(k["kaartnummer"])
     return (f'<li class="card"><a href="/kaart/{nr}/"><div class="ph"><img loading="lazy" src="/{esc(k["img_vt"])}" alt="{esc(k["titel"])}"></div>'
             f'<h3>{esc(k["titel"])}</h3><p>{esc(meta)}</p></a><p class="pr">{euro(k["prijs"])} '
@@ -626,7 +637,7 @@ def plaatstekst(plaats, lijst, alle, perioden, cfg):
         # alleen de andere kaarten: zonder die van deze plaats en zonder die van de hierboven genoemde buurplaatsen
         n_ander = sum(1 for k in alle if k["provincie"] == prov and k["plaats"] != plaats and k["plaats"] not in buren)
         if n_ander:
-            link = f'<a href="/provincie/{slug(prov)}/">{esc(prov)}</a> ({n_ander})'
+            link = f'<a href="/provincie/{slug(prov)}/">{esc(prov_tekst(prov))}</a> ({n_ander})'
             regels.append(("Of alle andere kaarten uit " if buren else "Bekijk ook alle andere oude ansichtkaarten uit ") + link + ".")
     return intro, " " + " ".join(regels), meldformulier(plaats, f"/plaats/{slug(plaats)}/", bool(buren))
 
@@ -666,7 +677,7 @@ def detailpagina(k, alle, cfg):
     if k["plaats"]:
         rij("Plaats", k["plaats"], f"/plaats/{slug(k['plaats'])}/")
     if k["provincie"]:
-        rij("Provincie", k["provincie"], f"/provincie/{slug(k['provincie'])}/")
+        rij("Provincie", prov_tekst(k["provincie"]), f"/provincie/{slug(k['provincie'])}/")
     if k["periode"]:
         rij("Periode", k["periode"], f"/periode/{slug(k['periode'])}/")
     if k["jaar_uitgave"]:
@@ -681,7 +692,7 @@ def detailpagina(k, alle, cfg):
     opm = f'<p>{esc(k["opmerking"])}</p>' if k["opmerking"] else ""
     kruimel = '<a href="/">Alle kaarten</a>'
     if k["provincie"]:
-        kruimel += f' › <a href="/provincie/{slug(k["provincie"])}/">{esc(k["provincie"])}</a>'
+        kruimel += f' › <a href="/provincie/{slug(k["provincie"])}/">{esc(prov_tekst(k["provincie"]))}</a>'
     if k["plaats"]:
         kruimel += f' › <a href="/plaats/{slug(k["plaats"])}/">{esc(k["plaats"])}</a>'
     gelijk = [x for x in alle if x["kaartnummer"] != k["kaartnummer"] and k["plaats"] and x["plaats"] == k["plaats"]][:6]
@@ -724,16 +735,16 @@ def indexpagina(kaarten, perioden, provincies, cfg):
         return "".join(f'<option value="{esc(x)}">{esc(x)}</option>' for x in lijst)
 
     data = [{"n": k["kaartnummer"], "t": esc(k["titel"]), "a": esc(k["titel"]), "i": "/" + k["img_vt"], "p": k["prijs"],
-             "m": esc(" · ".join(x for x in (k["plaats"], k["provincie"]) if x)), "v": k["provincie"] or "",
+             "m": esc(" · ".join(x for x in (k["plaats"], prov_tekst(k["provincie"])) if x)), "v": k["provincie"] or "",
              "d": k["periode"] or "", "h": k["themas"],
-             "z": " ".join([k["titel"], k["plaats"] or "", k["provincie"] or "", k["opmerking"] or "", k["uitgever"] or ""] + k["themas"])}
+             "z": " ".join([k["titel"], k["plaats"] or "", k["provincie"] or "", prov_tekst(k["provincie"]) or "", k["opmerking"] or "", k["uitgever"] or ""] + k["themas"])}
             for k in kaarten]
     statisch = "\n".join(kaartje(k) for k in kaarten[:PER_PAGINA_INDEX])
     body = f"""<h1>Oude ansichtkaarten</h1>
 <p class="intro">Stads- en dorpsgezichten, klederdrachten, kerken, spoor- en tramwegen en nog veel meer: echte oude ansichtkaarten. Voor de verzamelaar of gewoon voor wie van geschiedenis houdt.</p>
 <div class="filters">
 <input id="f-zoek" type="search" placeholder="Zoek in kaarten">
-<select id="f-prov"><option value="">Alle provincies</option>{opties(aanwezig_prov)}</select>
+<select id="f-prov"><option value="">Alle provincies</option>{"".join(f'<option value="{esc(p)}">{esc(prov_tekst(p))}</option>' for p in aanwezig_prov)}</select>
 <select id="f-thema"><option value="">Alle thema's</option>{opties(themas)}</select>
 <select id="f-periode"><option value="">Alle perioden</option>{opties(aanwezig_per)}</select>
 </div>
@@ -770,7 +781,7 @@ def foutpagina(code, provincies, cfg):
     else:
         titel = "Er ging iets mis"
         tekst = "Er is een storing op de server. Probeer het over enkele minuten nog eens."
-    prov = " ".join(f'<a class="btn licht" href="/provincie/{slug(p)}/">{esc(p)}</a>' for p in provincies) if code == 404 else ""
+    prov = " ".join(f'<a class="btn licht" href="/provincie/{slug(p)}/">{esc(prov_tekst(p))}</a>' for p in provincies) if code == 404 else ""
     body = (f"<h1>{esc(titel)}</h1>\n<p>{esc(tekst)}</p>\n<p><a class=\"btn\" href=\"/\">Alle kaarten</a></p>\n"
             + (f"<p>{prov}</p>\n" if prov else ""))
     return pagina(titel, titel, f"/{code}.html", body, cfg, noindex=True)
@@ -851,7 +862,7 @@ def merchant_feed(kaarten, cfg):
     regels = ["\t".join(kolommen)]
     for k in kaarten:
         delen = [f"Oude ansichtkaart: {k['titel']}."]
-        plaats = ", ".join(x for x in (k["plaats"], k["provincie"]) if x)
+        plaats = ", ".join(x for x in (k["plaats"], prov_tekst(k["provincie"])) if x)
         if plaats:
             delen.append(f"Plaats: {plaats}.")
         if k["periode"]:
@@ -865,7 +876,7 @@ def merchant_feed(kaarten, cfg):
         if k["themas"]:
             delen.append("Thema: " + ", ".join(k["themas"]) + ".")
         delen.append("Met foto van voor- en achterkant.")
-        producttype = " > ".join(["Ansichtkaarten"] + [x for x in (k["provincie"], k["plaats"]) if x])
+        producttype = " > ".join(["Ansichtkaarten"] + [x for x in (prov_tekst(k["provincie"]), k["plaats"]) if x])
         rij = {
             "id": k["kaartnummer"], "title": k["titel"][:150], "description": " ".join(delen)[:4900],
             "link": cfg["base"] + f"/kaart/{k['kaartnummer']}/",
@@ -909,8 +920,8 @@ def bouw(kaarten, perioden, provincies, dist, cfg):
             schrijf(pad + "index.html", lijstpagina(titel_van(w), intro, lijst, "/" + pad, cfg, plaats=w if met_plaats else None, extra=extra, formulier=formulier))
             urls.append("/" + pad)
 
-    groepeer(lambda k: [k["provincie"]], "provincie", lambda w: f"Oude ansichtkaarten uit {w}",
-             lambda w, n: f"{_aantal_kaarten(n)} uit de provincie {w}, met voor- en achterkant.")
+    groepeer(lambda k: [k["provincie"]], "provincie", lambda w: f"Oude ansichtkaarten uit {prov_tekst(w)}",
+             lambda w, n: f"{_aantal_kaarten(n)} uit de provincie {prov_tekst(w)}, met voor- en achterkant.")
     groepeer(lambda k: [k["plaats"]], "plaats", lambda w: f"Oude ansichtkaarten van {w}",
              lambda w, n: f"{_aantal_kaarten(n)} van {w}, met voor- en achterkant.", met_plaats=True)
     groepeer(lambda k: k["themas"], "thema", lambda w: f"Oude ansichtkaarten: {w}",
