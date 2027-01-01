@@ -294,6 +294,22 @@ def boeken_per_plaats(conn):
     return tel
 
 
+def buren_per_plaatsnaam(conn):
+    """{plaatsnaam: [buurnaam, ...]} uit kaart_plaats_buren (dichtstbijzijnde eerst); leeg als de tabel nog niet bestaat."""
+    uit = {}
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT p.naam AS plaats, bp.naam AS buur FROM kaart_plaats_buren b
+                           JOIN kaart_plaatsen p ON p.id = b.plaats_id JOIN kaart_plaatsen bp ON bp.id = b.buur_id
+                           ORDER BY p.naam, b.volgorde""")
+            for r in cur.fetchall():
+                uit.setdefault(r["plaats"], []).append(r["buur"])
+    except Exception as exc:
+        conn.rollback()
+        print(f"Buurplaatsen overgeslagen: {exc}")
+    return uit
+
+
 def kruisverkoop(plaats, cfg):
     """Verwijzing naar boeken over dezelfde plaats in de boekenshop (alleen als die er zijn)."""
     if not plaats:
@@ -420,9 +436,51 @@ def kaartje(k):
             f'title="In winkelwagen" aria-label="In winkelwagen">{icon("cart_arrow_down")}</button></p></li>')
 
 
-def lijstpagina(titel, intro, kaarten, pad, cfg, plaats=None):
+def _lijst_nl(woorden):
+    woorden = list(woorden)
+    return woorden[0] if len(woorden) == 1 else ", ".join(woorden[:-1]) + " en " + woorden[-1]
+
+
+def _klein(t):
+    return t if len(t) > 1 and t[1].isupper() else t[:1].lower() + t[1:]
+
+
+def plaatstekst(plaats, lijst, alle, perioden, cfg):
+    """(intro, extra_html) voor de pagina van een plaats: feiten uit de kaarten zelf, de provincie en de buurplaatsen waar ook kaarten van zijn."""
+    delen = [f"Op dit moment heb ik {_aantal_kaarten(len(lijst))} van {plaats}"]
+    namen = [p for p in perioden if any(k["periode"] == p for k in lijst)]
+    if namen:
+        delen[0] += (" uit de periode " if len(namen) == 1 else " uit de periodes ") + _lijst_nl(namen)
+    intro = delen[0] + "."
+    tel = defaultdict(int)
+    for k in lijst:
+        for t in k["themas"]:
+            tel[t] += 1
+    themas = [t for t, _n in sorted(tel.items(), key=lambda x: (-x[1], x[0]))[:5]]
+    if themas:
+        intro += " De onderwerpen zijn " + _lijst_nl([_klein(t) for t in themas]) + "."
+    prijzen = sorted(k["prijs"] for k in lijst)
+    intro += f" De prijs is {euro(prijzen[0])}." if prijzen[0] == prijzen[-1] else f" De prijzen liggen tussen {euro(prijzen[0])} en {euro(prijzen[-1])}."
+    regels = []
+    prov = next((k["provincie"] for k in lijst if k["provincie"]), None)
+    if prov:
+        n_prov = sum(1 for k in alle if k["provincie"] == prov)
+        regels.append(f'Meer kaarten uit de provincie: alle <a href="/provincie/{slug(prov)}/">oude ansichtkaarten uit {esc(prov)}</a> ({n_prov}).')
+    aantal = defaultdict(int)
+    for k in alle:
+        if k["plaats"]:
+            aantal[k["plaats"]] += 1
+    buren = [b for b in (cfg.get("buren") or {}).get(plaats, []) if aantal.get(b) and b != plaats]
+    buren = sorted(buren, key=lambda b: (-aantal[b], buren.index(b)))[:5]   # de vijf met de meeste kaarten; bij gelijk aantal de dichtstbijzijnde
+    if buren:
+        regels.append("Ook in de buurt: " + ", ".join(f'<a href="/plaats/{slug(b)}/">{esc(b)}</a> ({aantal[b]})' for b in buren) + ".")
+    extra = f'<p>{" ".join(regels)}</p>\n' if regels else ""
+    return intro, extra
+
+
+def lijstpagina(titel, intro, kaarten, pad, cfg, plaats=None, extra=""):
     raster = "\n".join(kaartje(k) for k in kaarten)
-    body = (f"<h1>{esc(titel)}</h1>\n<p class=\"intro\">{esc(intro)}</p>\n{kruisverkoop(plaats, cfg)}\n<ul class=\"grid kgrid\">\n{raster}\n</ul>\n"
+    body = (f"<h1>{esc(titel)}</h1>\n<p class=\"intro\">{esc(intro)}</p>\n{extra}{kruisverkoop(plaats, cfg)}\n<ul class=\"grid kgrid\">\n{raster}\n</ul>\n"
             f"<p><a href=\"/\">&larr; Alle kaarten</a></p>")
     return pagina(f"{titel} | Oude ansichtkaarten", intro, pad, body, cfg)
 
@@ -638,7 +696,8 @@ def bouw(kaarten, perioden, provincies, dist, cfg):
                     groepen[w].append(k)
         for w, lijst in groepen.items():
             pad = f"{soort}/{slug(w)}/"
-            schrijf(pad + "index.html", lijstpagina(titel_van(w), intro_van(w, len(lijst)), lijst, "/" + pad, cfg, plaats=w if met_plaats else None))
+            intro, extra = (plaatstekst(w, lijst, kaarten, perioden, cfg) if met_plaats else (intro_van(w, len(lijst)), ""))
+            schrijf(pad + "index.html", lijstpagina(titel_van(w), intro, lijst, "/" + pad, cfg, plaats=w if met_plaats else None, extra=extra))
             urls.append("/" + pad)
 
     groepeer(lambda k: [k["provincie"]], "provincie", lambda w: f"Oude ansichtkaarten uit {w}",
@@ -712,6 +771,7 @@ def main(argv):
             print("Geen kaarten om te publiceren: gestopt, zodat de huidige site niet leeg wordt gemaakt.")
             return 3
         cfg["boeken_plaats"] = boeken_per_plaats(conn)
+        cfg["buren"] = buren_per_plaatsnaam(conn)
         behouden = maak_afbeeldingen(conn, kaarten, dist, aanwezig, log=print)
     finally:
         conn.close()
