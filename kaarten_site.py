@@ -699,6 +699,9 @@ def detailpagina(k, alle, cfg):
         kruimel += f' › <a href="/provincie/{slug(k["provincie"])}/">{esc(prov_tekst(k["provincie"]))}</a>'
     if k["plaats"]:
         kruimel += f' › <a href="/plaats/{slug(k["plaats"])}/">{esc(k["plaats"])}</a>'
+    else:   # geen plaats om naartoe te kruimelen: één kruimelpad per thema, zodat de bezoeker toch verder kan bladeren
+        kruimel = "<br>".join([kruimel] * (1 if k["provincie"] else 0)
+                              + [f'<a href="/">Alle kaarten</a> › <a href="/thema/{slug(t)}/">{esc(t)}</a>' for t in k["themas"]]) or kruimel
     gelijk = [x for x in alle if x["kaartnummer"] != k["kaartnummer"] and k["plaats"] and x["plaats"] == k["plaats"]][:6]
     meer = ""
     if gelijk:
