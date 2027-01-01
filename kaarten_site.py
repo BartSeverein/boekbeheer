@@ -321,13 +321,26 @@ def _norm_prov(t):
     return "friesland" if t == "fryslan" else t
 
 
+# Plaatsnamen in de lijst van KVR die anders gespeld zijn dan bij PDOK (Kadaster). De namen in de database blijven zoals KVR ze schrijft; alleen de
+# opzoeking van de ligging gebruikt de PDOK-spelling. Sleutel: naam in kleine letters.
+PDOK_ZOEKNAAM = {
+    "grouw": "Grou",
+    "terhorne": "Terherne",
+    "monnikendam": "Monnickendam",
+    "zuidscharwoude": "Zuid-Scharwoude",
+    "oud valkeveen": "Naarden",   # wijk van Naarden, geen eigen woonplaats
+}
+
+
 def geocodeer_plaats(naam, provincie):
     """(lat, lon) van een plaats volgens PDOK Locatieserver (Kadaster), of None. Een plaats in 'Waddeneilanden' mag in elke provincie liggen."""
     from urllib.parse import urlencode
     from urllib.request import Request, urlopen
     want = _norm_prov(provincie)
-    for fq, soorten in (("type:woonplaats", {"woonplaats"}), (None, {"woonplaats", "gemeente", "buurt", "wijk"})):
-        params = {"q": naam, "rows": 10, "fl": "type,provincienaam,centroide_ll"}
+    naam = PDOK_ZOEKNAAM.get((naam or "").strip().lower(), naam)
+    for fq, soorten, q in (("type:woonplaats", {"woonplaats"}, naam), (None, {"woonplaats", "gemeente", "buurt", "wijk"}, naam),
+                           (None, {"woonplaats", "gemeente", "buurt", "wijk"}, f"{naam} {provincie}")):
+        params = {"q": q, "rows": 10, "fl": "type,provincienaam,centroide_ll"}
         if fq:
             params["fq"] = fq
         try:
@@ -335,7 +348,7 @@ def geocodeer_plaats(naam, provincie):
             with urlopen(req, timeout=20) as r:
                 docs = json.loads(r.read().decode("utf-8")).get("response", {}).get("docs", [])
         except Exception:
-            return None
+            return "fout"   # storing is iets anders dan 'niet gevonden': dan niets vastleggen, de volgende run probeert het opnieuw
         for d in docs:
             if d.get("type") not in soorten or not d.get("centroide_ll"):
                 continue
@@ -368,21 +381,26 @@ def bereken_buren(conn, kaarten, geocoder=geocodeer_plaats, max_zoek=600, log=pr
         with conn.cursor() as cur:
             cur.execute("SELECT id, provincie, naam, lat, lon FROM kaart_plaatsen")
             alle = {(r["provincie"], r["naam"]): r for r in cur.fetchall()}
-            gezocht = nieuw = 0
+            gezocht = nieuw = fouten = 0
             for naam, prov in namen:
                 r = alle.get((prov, naam))
                 if not r or r["lat"] is not None or gezocht >= max_zoek:
                     continue
                 gezocht += 1
                 punt = geocoder(naam, prov)
+                if punt == "fout":
+                    gezocht -= 1
+                    fouten += 1
+                    continue
                 lat, lon = punt if punt else (0.0, 0.0)
                 cur.execute("UPDATE kaart_plaatsen SET lat = %s, lon = %s WHERE id = %s", (lat, lon, r["id"]))
                 r["lat"], r["lon"] = lat, lon
                 nieuw += bool(punt)
                 __import__("time").sleep(0.05)
             conn.commit()
-            if gezocht:
-                log(f"Ligging van plaatsen opgezocht bij PDOK: {nieuw} gevonden, {gezocht - nieuw} niet gevonden.")
+            if gezocht or fouten:
+                log(f"Ligging van plaatsen opgezocht bij PDOK: {nieuw} gevonden, {gezocht - nieuw} niet gevonden"
+                    + (f", {fouten} niet bereikbaar (volgende run opnieuw)." if fouten else "."))
         punten = {}
         for naam, prov in namen:
             r = alle.get((prov, naam))
