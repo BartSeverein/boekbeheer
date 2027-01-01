@@ -578,6 +578,45 @@ def schrijf_huisstijl(dist, cfg):
             schrijf("favicon.ico", buf.getvalue())
 
 
+def merchant_feed(kaarten, cfg):
+    """Tab-gescheiden bestand voor Google Merchant Center (feed.txt op kaarten.severein.nl): één regel per kaart, voorkant als hoofdfoto
+    en achterkant als extra foto, verzending binnen Nederland."""
+    kolommen = ["id", "title", "description", "link", "image_link", "additional_image_link", "availability", "price", "condition",
+                "identifier_exists", "product_type", "google_product_category", "shipping", "shipping_weight"]
+
+    def cel(v):
+        return re.sub(r"[\t\r\n]+", " ", str(v if v is not None else "")).strip()
+    verzend = f"NL:::{cfg['verzending_bedrag']:.2f} EUR"
+    regels = ["\t".join(kolommen)]
+    for k in kaarten:
+        delen = [f"Oude ansichtkaart: {k['titel']}."]
+        plaats = ", ".join(x for x in (k["plaats"], k["provincie"]) if x)
+        if plaats:
+            delen.append(f"Plaats: {plaats}.")
+        if k["periode"]:
+            delen.append(f"Periode: {k['periode']}.")
+        if k["uitgever"]:
+            delen.append(f"Uitgever: {k['uitgever']}.")
+        if k["kleur"]:
+            delen.append(f"Kleur: {k['kleur']}.")
+        if k["beschreven"] or k["gelopen"]:
+            delen.append("Beschreven." if k["beschreven"] and not k["gelopen"] else "Beschreven en gelopen." if k["beschreven"] else "Gelopen.")
+        if k["themas"]:
+            delen.append("Thema: " + ", ".join(k["themas"]) + ".")
+        delen.append("Met foto van voor- en achterkant.")
+        producttype = " > ".join(["Ansichtkaarten"] + [x for x in (k["provincie"], k["plaats"]) if x])
+        rij = {
+            "id": k["kaartnummer"], "title": k["titel"][:150], "description": " ".join(delen)[:4900],
+            "link": cfg["base"] + f"/kaart/{k['kaartnummer']}/",
+            "image_link": cfg["base"] + "/" + k["img_v"], "additional_image_link": cfg["base"] + "/" + k["img_a"],
+            "availability": "in_stock", "price": f"{k['prijs']:.2f} EUR", "condition": "used", "identifier_exists": "no",
+            "product_type": producttype, "google_product_category": "Arts & Entertainment > Hobbies & Creative Arts > Collectibles",
+            "shipping": verzend, "shipping_weight": "20 g",
+        }
+        regels.append("\t".join(cel(rij[c]) for c in kolommen))
+    return "\n".join(regels) + "\n"
+
+
 def bouw(kaarten, perioden, provincies, dist, cfg):
     def schrijf(rel, tekst):
         pad = dist / rel
@@ -585,6 +624,7 @@ def bouw(kaarten, perioden, provincies, dist, cfg):
         pad.write_text(tekst, encoding="utf-8")
 
     schrijf("index.html", indexpagina(kaarten, perioden, provincies, cfg))
+    schrijf("feed.txt", merchant_feed(kaarten, cfg))
     urls = ["/"]
     for k in kaarten:
         schrijf(f"kaart/{k['kaartnummer']}/index.html", detailpagina(k, kaarten, cfg))
@@ -634,7 +674,7 @@ def maak_cfg():
     return {
         "base": (os.environ.get("KAARTEN_BASE_URL") or "https://kaarten.severein.nl").rstrip("/"),
         "indexeren": (os.environ.get("KAARTEN_INDEXEREN") or "").strip().lower() in ("ja", "yes", "true", "1"),
-        "verzending": euro(float(verzending)),
+        "verzending": euro(float(verzending)), "verzending_bedrag": float(verzending),
         "css": css_naam, "js": js_naam, "css_tekst": css,
         "naam": os.environ.get("WEBSHOP_NAME") or "Severein",
         "copyright": "Severein",
