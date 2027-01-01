@@ -45,6 +45,9 @@ CSS_EXTRA = """
 .melding .mrij{display:flex;gap:.5rem;flex-wrap:wrap}
 .melding .mrij input{flex:1 1 14rem;width:auto}
 .melding .klein{margin:.5rem 0 0}
+.melding .vink{display:flex;gap:.5rem;align-items:center;font-weight:400;margin:.6rem 0 0}
+.melding .vink input{width:auto;flex:none;margin:0}
+.melding{margin-top:2rem}
 .melding .hp{position:absolute;left:-9999px;height:0;overflow:hidden}
 .kgrid{grid-template-columns:repeat(auto-fill,minmax(13rem,1fr))}
 .kgrid .card .ph{aspect-ratio:3/2}
@@ -619,10 +622,10 @@ def plaatstekst(plaats, lijst, alle, perioden, cfg):
         if n_ander:
             link = f'<a href="/provincie/{slug(prov)}/">{esc(prov)}</a> ({n_ander})'
             regels.append(("Of alle andere kaarten uit " if buren else "Bekijk ook alle andere oude ansichtkaarten uit ") + link + ".")
-    return intro, " " + " ".join(regels), meldformulier(plaats, f"/plaats/{slug(plaats)}/")
+    return intro, " " + " ".join(regels), meldformulier(plaats, f"/plaats/{slug(plaats)}/", bool(buren))
 
 
-def meldformulier(plaats, terug):
+def meldformulier(plaats, terug, met_omgeving=False):
     """Aanmeldformulier voor een bericht bij nieuwe kaarten van deze plaats; verwerkt door melding.php op severein.nl (dubbele opt-in)."""
     return (
         f'<form class="melding" method="post" action="{BOEKENSHOP}/melding.php">'
@@ -631,6 +634,7 @@ def meldformulier(plaats, terug):
         f'<label for="mel-email">Mail mij bij nieuwe kaarten van {esc(plaats)}</label>'
         '<div class="mrij"><input id="mel-email" type="email" name="email" required maxlength="120" autocomplete="email" placeholder="je e-mailadres">'
         '<button type="submit">Aanmelden</button></div>'
+        + (f'<label class="vink"><input type="checkbox" name="omgeving" value="1"> Ook voor nieuwe kaarten van plaatsen vlakbij {esc(plaats)}</label>' if met_omgeving else "") +
         f'<p class="klein">Je krijgt eerst een mail om je aanmelding te bevestigen. Ik gebruik je e-mailadres alleen hiervoor en wis het zodra je je afmeldt '
         f'(in elke mail staat een afmeldlink). Lees de <a href="{BOEKENSHOP}/privacy/">privacyverklaring</a>.</p></form>\n'
     )
@@ -638,7 +642,7 @@ def meldformulier(plaats, terug):
 
 def lijstpagina(titel, intro, kaarten, pad, cfg, plaats=None, extra="", formulier=""):
     raster = "\n".join(kaartje(k) for k in kaarten)
-    body = (f"<h1>{esc(titel)}</h1>\n<p class=\"intro\">{esc(intro)}{extra}</p>\n{formulier}{kruisverkoop(plaats, cfg)}\n<ul class=\"grid kgrid\">\n{raster}\n</ul>\n"
+    body = (f"<h1>{esc(titel)}</h1>\n<p class=\"intro\">{esc(intro)}{extra}</p>\n{kruisverkoop(plaats, cfg)}\n<ul class=\"grid kgrid\">\n{raster}\n</ul>\n{formulier}"
             f"<p><a href=\"/\">&larr; Alle kaarten</a></p>")
     return pagina(f"{titel} | Oude ansichtkaarten", intro, pad, body, cfg)
 
@@ -938,7 +942,12 @@ def meld_nieuwe_kaarten(conn, kaarten, cfg, execute, log=print):
         token = hashlib.sha256(("melding|" + key).encode()).hexdigest()
         payload = json.dumps([{"plaats": p, "url": cfg["base"] + f"/plaats/{slug(p)}/", "kaarten": lijst} for p, lijst in groepen.items()],
                              ensure_ascii=False)
-        r = requests.post(base + "/melding.php", data={"t": token, "nieuw": payload}, timeout=200)
+        # Voor wie ook kaarten van plaatsen vlakbij wil: per plaats de buren, maar alleen waar een buur nieuwe kaarten heeft
+        burenmap = {}
+        for p, bl in (cfg.get("buren") or {}).items():
+            if any(b in groepen for b in bl):
+                burenmap[p] = {"url": cfg["base"] + f"/plaats/{slug(p)}/", "buren": list(bl)}
+        r = requests.post(base + "/melding.php", data={"t": token, "nieuw": payload, "buren": json.dumps(burenmap, ensure_ascii=False)}, timeout=200)
         d = r.json() if r.ok else {}
         if not d.get("ok"):
             log(f"Meldingen mislukt (HTTP {r.status_code}): volgende run opnieuw. Staat melding.php al op de server?")
