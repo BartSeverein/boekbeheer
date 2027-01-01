@@ -23,6 +23,7 @@ from common import (
     get_users_with_stats,
     get_books_added_log,
     get_todo_extras,
+    _get_secret,
     add_todo_extra,
     update_todo_extra,
     delete_todo_extra,
@@ -311,3 +312,76 @@ if _extras:
             st.rerun()
 else:
     st.info(t('Er staan geen taken klaar.'))
+
+
+# ---------- Meldingen nieuwe kaarten (aanmeldingen van bezoekers) ----------
+
+if is_admin:
+    import hashlib
+    import json
+    import requests
+    from datetime import datetime
+
+    st.divider()
+    st.subheader(t('📧 Meldingen nieuwe kaarten'))
+    st.caption(t('Bezoekers van kaarten.severein.nl die een mail willen bij nieuwe kaarten van een plaats. De adressen staan op de server van severein.nl (niet in de database hierboven). Je kunt de plaats en het vinkje "ook plaatsen vlakbij" aanpassen, of een adres wissen. Wissen kan niet ongedaan worden gemaakt.'))
+
+    _key = (_get_secret("WEBSHOP_DATA_KEY") or "").strip()
+    _base = ((_get_secret("WEBSHOP_BASE_URL") or "https://severein.nl").strip()).rstrip("/")
+    if not _key:
+        st.info(t('Om de aanmeldingen te kunnen tonen is de sleutel nodig: zet in de secrets van Streamlit WEBSHOP_DATA_KEY (dezelfde waarde als het geheim WEBSHOP_DATA_KEY in GitHub).'))
+    else:
+        _tok = hashlib.sha256(("melding|" + _key).encode()).hexdigest()
+
+        def _melding_call(actie, **extra):
+            r = requests.post(_base + "/melding.php", data={"t": _tok, "a": actie, **extra}, timeout=30)
+            d = r.json()
+            if not d.get("ok"):
+                raise RuntimeError("melding.php gaf geen ok")
+            return d
+
+        def _tijd(ts):
+            return datetime.fromtimestamp(int(ts), ZoneInfo("Europe/Amsterdam")).strftime("%d-%m-%Y %H:%M") if ts else ""
+
+        try:
+            _rijen = _melding_call("lijst")["rijen"]
+        except Exception:
+            _rijen = None
+            st.warning(t('De aanmeldingen konden niet worden opgehaald. Staat melding.php al op de server (webshop full run), en klopt WEBSHOP_DATA_KEY in de Streamlit-secrets?'))
+
+        if _rijen is not None:
+            if not _rijen:
+                st.info(t('Er zijn nog geen aanmeldingen.'))
+            else:
+                _n_bev = sum(1 for r in _rijen if r["bevestigd_op"])
+                st.write(t('{0} aanmeldingen, waarvan {1} bevestigd.', len(_rijen), _n_bev))
+                _df = pd.DataFrame([{
+                    "Wissen": False,
+                    "E-mail": r["email"],
+                    "Plaats": r["plaats"],
+                    "Ook plaatsen vlakbij": bool(r["omgeving"]),
+                    "Status": "bevestigd" if r["bevestigd_op"] else "wacht op bevestiging",
+                    "Aangemeld": _tijd(r["aangemeld_op"]),
+                    "Laatste mail": _tijd(r["laatste_mail"]),
+                    "id": r["id"],
+                } for r in _rijen])
+                _bewerkt = st.data_editor(
+                    _df, hide_index=True, width="stretch", key="meldingen_editor",
+                    disabled=["E-mail", "Status", "Aangemeld", "Laatste mail", "id"],
+                    column_config={"id": None},
+                )
+                _wis = [int(r["id"]) for _, r in _bewerkt.iterrows() if r["Wissen"]]
+                _wijzig = []
+                for (_, o), (_, n) in zip(_df.iterrows(), _bewerkt.iterrows()):
+                    if not n["Wissen"] and (str(n["Plaats"]).strip() != o["Plaats"] or bool(n["Ook plaatsen vlakbij"]) != bool(o["Ook plaatsen vlakbij"])):
+                        _wijzig.append({"id": int(n["id"]), "plaats": str(n["Plaats"]).strip(), "omgeving": bool(n["Ook plaatsen vlakbij"])})
+                _ok_wis = True
+                if _wis:
+                    _ok_wis = st.checkbox(t('Ja, wis {0} adres(sen) definitief; dit kan niet ongedaan worden gemaakt.', len(_wis)), key="meldingen_wis_ok")
+                if st.button(t('Wijzigingen opslaan'), type="primary", key="meldingen_opslaan", disabled=not (_wis or _wijzig) or not _ok_wis):
+                    try:
+                        _d = _melding_call("opslaan", wijzig=json.dumps(_wijzig), wis=json.dumps(_wis))
+                        st.toast(t('Opgeslagen: {0} gewijzigd, {1} gewist, {2} niet gelukt.', _d["gewijzigd"], _d["gewist"], _d["fouten"]))
+                        st.rerun()
+                    except Exception:
+                        st.error(t('Opslaan is niet gelukt. Probeer het nog eens.'))
