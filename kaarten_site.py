@@ -40,6 +40,12 @@ ASSETS = Path(__file__).parent / "webshop" / "assets"   # dezelfde huisstijl, lo
 
 # Alleen wat de kaartenwinkel extra nodig heeft; de rest (kleuren, kop, footer, kaartjes) komt uit s.css van de boekenshop.
 CSS_EXTRA = """
+.melding{background:var(--card);border-left:4px solid var(--acc);padding:.8rem 1rem;margin:1rem 0;max-width:40rem}
+.melding label{font-weight:600;display:block;margin-bottom:.4rem}
+.melding .mrij{display:flex;gap:.5rem;flex-wrap:wrap}
+.melding .mrij input{flex:1 1 14rem;width:auto}
+.melding .klein{margin:.5rem 0 0}
+.melding .hp{position:absolute;left:-9999px;height:0;overflow:hidden}
 .kgrid{grid-template-columns:repeat(auto-fill,minmax(13rem,1fr))}
 .kgrid .card .ph{aspect-ratio:3/2}
 .kgrid .card .ph img{width:100%;height:100%;object-fit:contain}
@@ -579,7 +585,7 @@ def plaatstekst(plaats, lijst, alle, perioden, cfg):
         intro += " De onderwerpen zijn " + _lijst_nl([_klein(t) for t in themas]) + "."
     prijzen = sorted(k["prijs"] for k in lijst)
     intro += f" De prijs is {euro(prijzen[0])}." if prijzen[0] == prijzen[-1] else f" De prijzen liggen tussen {euro(prijzen[0])} en {euro(prijzen[-1])}."
-    regels = []
+    regels = [f"Ik voeg regelmatig nieuwe ansichtkaarten toe, laat je e-mailadres achter als je een bericht wil ontvangen als er iets nieuws van {esc(plaats)} bijkomt."]
     prov = next((k["provincie"] for k in lijst if k["provincie"]), None)
     if prov:
         n_prov = sum(1 for k in alle if k["provincie"] == prov)
@@ -592,13 +598,26 @@ def plaatstekst(plaats, lijst, alle, perioden, cfg):
     buren = sorted(buren, key=lambda b: (-aantal[b], buren.index(b)))[:5]   # de vijf met de meeste kaarten; bij gelijk aantal de dichtstbijzijnde
     if buren:
         regels.append("Ook in de buurt: " + ", ".join(f'<a href="/plaats/{slug(b)}/">{esc(b)}</a> ({aantal[b]})' for b in buren) + ".")
-    extra = f'<p>{" ".join(regels)}</p>\n' if regels else ""
-    return intro, extra
+    return intro, " " + " ".join(regels), meldformulier(plaats, f"/plaats/{slug(plaats)}/")
 
 
-def lijstpagina(titel, intro, kaarten, pad, cfg, plaats=None, extra=""):
+def meldformulier(plaats, terug):
+    """Aanmeldformulier voor een bericht bij nieuwe kaarten van deze plaats; verwerkt door melding.php op severein.nl (dubbele opt-in)."""
+    return (
+        f'<form class="melding" method="post" action="{BOEKENSHOP}/melding.php">'
+        f'<input type="hidden" name="plaats" value="{esc(plaats)}"><input type="hidden" name="terug" value="{esc(terug)}">'
+        '<p class="hp" aria-hidden="true"><label>Laat dit veld leeg <input type="text" name="website" tabindex="-1" autocomplete="off"></label></p>'
+        f'<label for="mel-email">Mail mij bij nieuwe kaarten van {esc(plaats)}</label>'
+        '<div class="mrij"><input id="mel-email" type="email" name="email" required maxlength="120" autocomplete="email" placeholder="je e-mailadres">'
+        '<button type="submit">Aanmelden</button></div>'
+        f'<p class="klein">Je krijgt eerst een mail om je aanmelding te bevestigen. Ik gebruik je e-mailadres alleen hiervoor en wis het zodra je je afmeldt '
+        f'(in elke mail staat een afmeldlink). Lees de <a href="{BOEKENSHOP}/privacy/">privacyverklaring</a>.</p></form>\n'
+    )
+
+
+def lijstpagina(titel, intro, kaarten, pad, cfg, plaats=None, extra="", formulier=""):
     raster = "\n".join(kaartje(k) for k in kaarten)
-    body = (f"<h1>{esc(titel)}</h1>\n<p class=\"intro\">{esc(intro)}</p>\n{extra}{kruisverkoop(plaats, cfg)}\n<ul class=\"grid kgrid\">\n{raster}\n</ul>\n"
+    body = (f"<h1>{esc(titel)}</h1>\n<p class=\"intro\">{esc(intro)}{extra}</p>\n{formulier}{kruisverkoop(plaats, cfg)}\n<ul class=\"grid kgrid\">\n{raster}\n</ul>\n"
             f"<p><a href=\"/\">&larr; Alle kaarten</a></p>")
     return pagina(f"{titel} | Oude ansichtkaarten", intro, pad, body, cfg)
 
@@ -814,8 +833,8 @@ def bouw(kaarten, perioden, provincies, dist, cfg):
                     groepen[w].append(k)
         for w, lijst in groepen.items():
             pad = f"{soort}/{slug(w)}/"
-            intro, extra = (plaatstekst(w, lijst, kaarten, perioden, cfg) if met_plaats else (intro_van(w, len(lijst)), ""))
-            schrijf(pad + "index.html", lijstpagina(titel_van(w), intro, lijst, "/" + pad, cfg, plaats=w if met_plaats else None, extra=extra))
+            intro, extra, formulier = (plaatstekst(w, lijst, kaarten, perioden, cfg) if met_plaats else (intro_van(w, len(lijst)), "", ""))
+            schrijf(pad + "index.html", lijstpagina(titel_van(w), intro, lijst, "/" + pad, cfg, plaats=w if met_plaats else None, extra=extra, formulier=formulier))
             urls.append("/" + pad)
 
     groepeer(lambda k: [k["provincie"]], "provincie", lambda w: f"Oude ansichtkaarten uit {w}",
@@ -861,6 +880,62 @@ def maak_cfg():
     }
 
 
+def meld_nieuwe_kaarten(conn, kaarten, cfg, execute, log=print):
+    """
+    Geeft melding.php (op severein.nl, waar de aanmeldingen staan) de kaarten van de afgelopen 30 dagen per plaats door. melding.php
+    bepaalt per aangemelde persoon wat nieuw voor hem is (na zijn vorige mail) en stuurt hooguit 1 mail per 7 dagen per persoon per plaats.
+    kaarten.gemeld_op = het moment waarop een kaart voor het eerst is doorgegeven (kaarten_gemeld.sql). Bij een fout wordt niets
+    vastgelegd, dus de volgende run probeert het opnieuw. Overslaan kan nooit de run laten mislukken.
+    """
+    import hashlib
+    try:
+        import requests
+        key = (os.environ.get("WEBSHOP_DATA_KEY") or "").strip()
+        base = (os.environ.get("WEBSHOP_BASE_URL") or "").strip().rstrip("/")
+        if not key or not base:
+            log("Meldingen overgeslagen: WEBSHOP_DATA_KEY of WEBSHOP_BASE_URL ontbreekt in deze workflow.")
+            return
+        nrs = [k["kaartnummer"] for k in kaarten]
+        with conn.cursor() as cur:
+            cur.execute("SELECT kaartnummer, gemeld_op IS NULL AS nieuw, "
+                        "extract(epoch FROM coalesce(gemeld_op, now()))::bigint AS sinds "
+                        "FROM kaarten WHERE kaartnummer = ANY(%s) AND coalesce(gemeld_op, now()) > now() - interval '30 days'", (nrs,))
+            info = {r["kaartnummer"]: r for r in cur.fetchall()}
+        nieuw = sorted(n for n, r in info.items() if r["nieuw"])
+        groepen = defaultdict(list)
+        for k in kaarten:
+            r = info.get(k["kaartnummer"])
+            if r and k["plaats"]:
+                groepen[k["plaats"]].append({"titel": k["titel"], "prijs": k["prijs"], "sinds": int(r["sinds"]),
+                                             "url": cfg["base"] + f"/kaart/{k['kaartnummer']}/"})
+        if not groepen:
+            log("Meldingen: geen recente kaarten.")
+            return
+        if not execute:
+            log(f"Meldingen: {len(nieuw)} nieuwe kaarten; in een echte run krijgen aangemelden (max 1 mail per 7 dagen) bericht (proefrun: niets verstuurd).")
+            return
+        token = hashlib.sha256(("melding|" + key).encode()).hexdigest()
+        payload = json.dumps([{"plaats": p, "url": cfg["base"] + f"/plaats/{slug(p)}/", "kaarten": lijst} for p, lijst in groepen.items()],
+                             ensure_ascii=False)
+        r = requests.post(base + "/melding.php", data={"t": token, "nieuw": payload}, timeout=200)
+        d = r.json() if r.ok else {}
+        if not d.get("ok"):
+            log(f"Meldingen mislukt (HTTP {r.status_code}): volgende run opnieuw. Staat melding.php al op de server?")
+            return
+        if nieuw:
+            with conn.cursor() as cur:
+                cur.execute("UPDATE kaarten SET gemeld_op = now() WHERE kaartnummer = ANY(%s)", (nieuw,))
+            conn.commit()
+        log(f"Meldingen: {len(nieuw)} nieuwe kaarten; {d.get('verzonden', 0)} e-mails verstuurd, {d.get('mislukt', 0)} mislukt, "
+            f"{d.get('wacht', 0)} uitgesteld (binnen 7 dagen na vorige mail).")
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        log(f"Meldingen overgeslagen: {exc}")
+
+
 def main(argv):
     execute = len(argv) > 1 and argv[1].lower() in ("ja", "yes", "true", "1")
     overwrite = "overschrijven" in [a.lower() for a in argv[2:]]
@@ -902,6 +977,12 @@ def main(argv):
     # Afbeeldingen die er al staan zijn niet opnieuw gebouwd: die niet als 'verouderd' verwijderen (alleen als de kaart er nog is).
     result = deploy(remote, dist, mode="full", execute=execute, keep=behouden, allow_overwrite=overwrite, log=print)
     print(result)
+    if execute and not result.get("failed"):
+        conn2 = get_connection()
+        try:
+            meld_nieuwe_kaarten(conn2, kaarten, cfg, execute)
+        finally:
+            conn2.close()
     if not execute:
         print("PROEFRUN: er is niets geüpload. Start opnieuw met echt_uitvoeren = ja.")
     return 0 if not (execute and result.get("failed")) else 1
