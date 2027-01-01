@@ -12,6 +12,8 @@ function m_db() {
         id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, plaats TEXT NOT NULL, token TEXT UNIQUE NOT NULL,
         aangemeld_op INTEGER NOT NULL, bevestigingsmail_op INTEGER, bevestigd_op INTEGER, laatste_mail INTEGER,
         UNIQUE(email, plaats))");
+    $kol = array_column($db->query('PRAGMA table_info(meldingen)')->fetchAll(), 'name');
+    if (!in_array('omgeving', $kol, true)) { $db->exec('ALTER TABLE meldingen ADD COLUMN omgeving INTEGER NOT NULL DEFAULT 0'); }   // ook kaarten van plaatsen vlakbij
     return $db;
 }
 
@@ -41,22 +43,28 @@ function m_opruimen($db) {
     $db->prepare('DELETE FROM meldingen WHERE bevestigd_op IS NULL AND aangemeld_op < ?')->execute([time() - 14 * 86400]);
 }
 
-function m_tekst_bevestig($plaats, $link) {
-    $n = cfg()['name'];
-    return "Hallo,\n\nJij (of iemand anders) heeft dit e-mailadres opgegeven om een bericht te ontvangen zodra er nieuwe oude ansichtkaarten van "
-        . $plaats . " te koop staan op " . preg_replace('#^https?://#', '', m_cards_base()) . ".\n\nKlik op deze link om je aanmelding te bevestigen:\n" . $link
-        . "\n\nHeb je je niet aangemeld? Negeer deze mail dan. Er gebeurt niets en je e-mailadres wordt na 14 dagen gewist.\n\nGroet,\n" . $n . "\n";
+function m_aanhef() {
+    $u = (int)(new DateTime('now', new DateTimeZone('Europe/Amsterdam')))->format('G');
+    return $u < 12 ? 'Goedemorgen' : ($u < 18 ? 'Goedemiddag' : 'Goedenavond');
 }
 
-function m_tekst_nieuw($plaats, $kaarten, $totaal, $plaats_url, $afmeld) {
-    $n = cfg()['name'];
+function m_tekst_bevestig($plaats, $link, $omgeving = false) {
+    return m_aanhef() . ",\n\nDit e-mailadres is opgegeven om een bericht te ontvangen zodra er ansichtkaarten van "
+        . $plaats . ($omgeving ? " (en plaatsen in de buurt)" : "") . " zijn toegevoegd aan mijn webshop op " . preg_replace('#^https?://#', '', m_cards_base())
+        . ".\n\nKlik op deze link om je aanmelding te bevestigen:\n" . $link
+        . "\n\nHeb je je niet aangemeld? Dan hoef je niets te doen. Zonder bevestiging gebruik ik je e-mailadres niet en wis ik het na 14 dagen.\n\nVriendelijke kaartengroet,\nBart Severein\n";
+}
+
+function m_tekst_nieuw($plaats, $kaarten, $totaal, $plaats_url, $afmeld, $omgeving) {
     $een = $totaal === 1;
-    $t = "Hallo,\n\nEr " . ($een ? "is een nieuwe oude ansichtkaart" : "zijn " . $totaal . " nieuwe oude ansichtkaarten") . " van " . $plaats . " te koop:\n\n";
+    $waar = $plaats . ($omgeving ? " en omgeving" : "");
+    $t = m_aanhef() . ",\n\nEr " . ($een ? "is een ansichtkaart" : "zijn " . $totaal . " ansichtkaarten") . " van " . $waar . " toegevoegd aan mijn webshop:\n\n";
     foreach ($kaarten as $k) {
-        $t .= "- " . $k['titel'] . ", € " . number_format((float)$k['prijs'], 2, ',', '.') . "\n  " . $k['url'] . "\n";
+        $van = (mb_strtolower($k['plaats']) !== mb_strtolower($plaats)) ? " (" . $k['plaats'] . ")" : "";
+        $t .= "- " . $k['titel'] . $van . ", € " . number_format((float)$k['prijs'], 2, ',', '.') . "\n  " . $k['url'] . "\n";
     }
     if ($totaal > count($kaarten)) { $t .= "\n... en nog " . ($totaal - count($kaarten)) . " kaarten. Alle kaarten van " . $plaats . ":\n" . $plaats_url . "\n"; }
-    $t .= "\nGroet,\n" . $n . "\n\n--\nJe ontvangt deze mail omdat je je hebt aangemeld voor nieuwe ansichtkaarten van " . $plaats
+    $t .= "\nVriendelijke kaartengroet,\nBart Severein\n\n--\nJe ontvangt deze mail omdat je je hebt aangemeld voor nieuwe ansichtkaarten van " . $waar
         . ".\nAfmelden (je e-mailadres wordt dan gewist): " . $afmeld . "\n";
     return $t;
 }
@@ -70,7 +78,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         $st = $db->prepare('SELECT * FROM meldingen WHERE token = ?'); $st->execute([$b]); $r = $st->fetch();
         if (!$r) { m_page('Link niet meer geldig', '<p>Deze link is niet meer geldig. Misschien is de aanmelding al verlopen (na 14 dagen zonder bevestiging) of ingetrokken. Je kunt je opnieuw aanmelden op de pagina van de plaats.</p>', 404); }
         $db->prepare('UPDATE meldingen SET bevestigd_op = COALESCE(bevestigd_op, ?) WHERE id = ?')->execute([time(), $r['id']]);
-        m_page('Aanmelding bevestigd', '<p>Bedankt! Zodra er nieuwe oude ansichtkaarten van ' . htmlspecialchars($r['plaats'], ENT_QUOTES, 'UTF-8') . ' bijkomen, krijg je een mail. Onderaan elke mail staat een link om je weer af te melden.</p>');
+        m_page('Aanmelding bevestigd', '<p>Bedankt! Zodra er nieuwe oude ansichtkaarten van ' . htmlspecialchars($r['plaats'], ENT_QUOTES, 'UTF-8') . ' bijkomen' . (!empty($r['omgeving']) ? ' (en van plaatsen in de buurt)' : '') . ', krijg je een mail. Onderaan elke mail staat een link om je weer af te melden.</p>');
     }
     if (preg_match('/^[a-f0-9]{32}$/', $s)) {
         $st = $db->prepare('SELECT * FROM meldingen WHERE token = ?'); $st->execute([$s]); $r = $st->fetch();
@@ -87,30 +95,66 @@ if (isset($_POST['t'])) {
     if ($key === '' || !hash_equals(hash('sha256', 'melding|' . $key), (string)$_POST['t'])) { http_response_code(403); echo '{"ok":false}'; exit; }
     @set_time_limit(180);
     m_opruimen($db);
+
+    // beheer vanuit het dashboard (Gebruikersbeheer): lijst, wijzigen, wissen
+    $actie = (string)($_POST['a'] ?? '');
+    if ($actie === 'lijst') {
+        $rijen = $db->query('SELECT id, email, plaats, omgeving, aangemeld_op, bevestigd_op, laatste_mail FROM meldingen ORDER BY plaats COLLATE NOCASE, email COLLATE NOCASE')->fetchAll();
+        echo json_encode(['ok' => true, 'rijen' => $rijen]);
+        exit;
+    }
+    if ($actie === 'opslaan') {
+        $wijzig = json_decode((string)($_POST['wijzig'] ?? '[]'), true); $wis = json_decode((string)($_POST['wis'] ?? '[]'), true);
+        $gewijzigd = 0; $gewist = 0; $fouten = 0;
+        foreach ((array)$wis as $id) {
+            $st = $db->prepare('DELETE FROM meldingen WHERE id = ?'); $st->execute([(int)$id]); $gewist += $st->rowCount();
+        }
+        foreach ((array)$wijzig as $w) {
+            $pl = trim(preg_replace('/\s+/', ' ', (string)($w['plaats'] ?? '')));
+            if ($pl === '' || mb_strlen($pl) > 80) { $fouten++; continue; }
+            try {
+                $st = $db->prepare('UPDATE meldingen SET plaats = ?, omgeving = ? WHERE id = ?');
+                $st->execute([$pl, empty($w['omgeving']) ? 0 : 1, (int)($w['id'] ?? 0)]); $gewijzigd += $st->rowCount();
+            } catch (Throwable $e) { $fouten++; }   // bijvoorbeeld: dit adres heeft die plaats al
+        }
+        echo json_encode(['ok' => true, 'gewijzigd' => $gewijzigd, 'gewist' => $gewist, 'fouten' => $fouten]);
+        exit;
+    }
+
     $nieuw = json_decode((string)($_POST['nieuw'] ?? '[]'), true);
     if (!is_array($nieuw)) { echo '{"ok":false,"error":"json"}'; exit; }
-    $verzonden = 0; $mislukt = 0; $wacht = 0; $max = 300; $tussenruimte = 7 * 86400;
+    $buren = []; foreach ((array)json_decode((string)($_POST['buren'] ?? '{}'), true) as $pl => $v) { $buren[mb_strtolower((string)$pl)] = (array)$v; }
+    $perplaats = [];
     foreach ($nieuw as $groep) {
-        $plaats = trim((string)($groep['plaats'] ?? '')); $alle = (array)($groep['kaarten'] ?? []);
-        if ($plaats === '' || !$alle) { continue; }
-        $plaats_url = (string)($groep['url'] ?? m_cards_base());
-        $st = $db->prepare('SELECT * FROM meldingen WHERE plaats = ? COLLATE NOCASE AND bevestigd_op IS NOT NULL');
-        $st->execute([$plaats]);
-        foreach ($st->fetchAll() as $r) {
-            // Wat is nieuw voor deze persoon: kaarten die voor het eerst zijn doorgegeven na zijn vorige mail (of na zijn bevestiging).
-            $vanaf = max((int)$r['laatste_mail'], (int)$r['bevestigd_op']);
-            $kaarten = array_values(array_filter($alle, function ($k) use ($vanaf) { return (int)($k['sinds'] ?? 0) > $vanaf; }));
-            if (!$kaarten) { continue; }
-            if ($r['laatste_mail'] && time() - (int)$r['laatste_mail'] < $tussenruimte) { $wacht++; continue; }
-            if ($verzonden + $mislukt >= $max) { break 2; }
-            $totaal = count($kaarten); $getoond = array_slice($kaarten, 0, 25);
-            $afmeld = cfg()['base_url'] . '/melding.php?s=' . $r['token'];
-            $onderwerp = $totaal === 1 ? 'Nieuwe ansichtkaart van ' . $plaats : 'Nieuwe ansichtkaarten van ' . $plaats;
-            if (send_mail($r['email'], $onderwerp, m_tekst_nieuw($plaats, $getoond, $totaal, $plaats_url, $afmeld))) {
-                $verzonden++;
-                $db->prepare('UPDATE meldingen SET laatste_mail = ? WHERE id = ?')->execute([time(), $r['id']]);
-            } else { $mislukt++; }
+        $pl = trim((string)($groep['plaats'] ?? '')); if ($pl === '') { continue; }
+        $perplaats[mb_strtolower($pl)] = ['plaats' => $pl, 'url' => (string)($groep['url'] ?? ''), 'kaarten' => (array)($groep['kaarten'] ?? [])];
+    }
+    $verzonden = 0; $mislukt = 0; $wacht = 0; $max = 300; $tussenruimte = 7 * 86400;
+    foreach ($db->query('SELECT * FROM meldingen WHERE bevestigd_op IS NOT NULL ORDER BY id')->fetchAll() as $r) {
+        $eigen = mb_strtolower($r['plaats']);
+        $bronnen = [$eigen];
+        $bron = $buren[$eigen] ?? [];
+        $plaats_url = $perplaats[$eigen]['url'] ?? ((string)($bron['url'] ?? '') ?: m_cards_base());
+        if (!empty($r['omgeving'])) { foreach ((array)($bron['buren'] ?? []) as $b) { $bronnen[] = mb_strtolower((string)$b); } }
+        // Wat is nieuw voor deze persoon: kaarten die voor het eerst zijn doorgegeven na zijn vorige mail (of na zijn bevestiging).
+        $vanaf = max((int)$r['laatste_mail'], (int)$r['bevestigd_op']);
+        $kaarten = []; $ander = false;
+        foreach ($bronnen as $i => $bl) {
+            if (!isset($perplaats[$bl])) { continue; }
+            foreach ($perplaats[$bl]['kaarten'] as $k) {
+                if ((int)($k['sinds'] ?? 0) > $vanaf) { $k['plaats'] = $perplaats[$bl]['plaats']; $kaarten[] = $k; if ($i > 0) { $ander = true; } }
+            }
         }
+        if (!$kaarten) { continue; }
+        if ($r['laatste_mail'] && time() - (int)$r['laatste_mail'] < $tussenruimte) { $wacht++; continue; }
+        if ($verzonden + $mislukt >= $max) { break; }
+        $totaal = count($kaarten); $getoond = array_slice($kaarten, 0, 25);
+        $afmeld = cfg()['base_url'] . '/melding.php?s=' . $r['token'];
+        $onderwerp = ($totaal === 1 ? 'Nieuwe ansichtkaart van ' : 'Nieuwe ansichtkaarten van ') . $r['plaats'] . ($ander ? ' en omgeving' : '');
+        if (send_mail($r['email'], $onderwerp, m_tekst_nieuw($r['plaats'], $getoond, $totaal, $plaats_url, $afmeld, $ander))) {
+            $verzonden++;
+            $db->prepare('UPDATE meldingen SET laatste_mail = ? WHERE id = ?')->execute([time(), $r['id']]);
+        } else { $mislukt++; }
     }
     echo json_encode(['ok' => true, 'verzonden' => $verzonden, 'mislukt' => $mislukt, 'wacht' => $wacht, 'max' => $max]);
     exit;
@@ -120,6 +164,7 @@ if (isset($_POST['t'])) {
 $plaats = trim(preg_replace('/\s+/', ' ', (string)($_POST['plaats'] ?? '')));
 $email = trim((string)($_POST['email'] ?? ''));
 $terug = m_terug($_POST['terug'] ?? '/');
+$omgeving = empty($_POST['omgeving']) ? 0 : 1;
 if (!empty($_POST['website'])) { m_page('Bijna klaar', '<p>Controleer je mailbox.</p>', 200, $terug); }   // verborgen veld ingevuld: waarschijnlijk een robot
 if ($plaats === '' || mb_strlen($plaats) > 80 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 120) {
     m_page('Aanmelden niet gelukt', '<p>Controleer je e-mailadres en probeer het opnieuw.</p>', 400, $terug);
@@ -136,13 +181,17 @@ $st->execute([$email, $plaats]);
 $r = $st->fetch();
 if (!$r) {
     $token = bin2hex(random_bytes(16));
-    $db->prepare('INSERT INTO meldingen (email, plaats, token, aangemeld_op) VALUES (?, ?, ?, ?)')->execute([$email, $plaats, $token, time()]);
-    $r = ['id' => $db->lastInsertId(), 'token' => $token, 'bevestigd_op' => null, 'bevestigingsmail_op' => null];
+    $db->prepare('INSERT INTO meldingen (email, plaats, token, aangemeld_op, omgeving) VALUES (?, ?, ?, ?, ?)')->execute([$email, $plaats, $token, time(), $omgeving]);
+    $r = ['id' => $db->lastInsertId(), 'token' => $token, 'bevestigd_op' => null, 'bevestigingsmail_op' => null, 'omgeving' => $omgeving];
+} elseif (empty($r['bevestigd_op'])) {
+    // nog niet bevestigd: de laatste keuze telt. Bij een bevestigd adres verandert een formulier niets (anders kan een ander zijn keuze wijzigen).
+    $db->prepare('UPDATE meldingen SET omgeving = ? WHERE id = ?')->execute([$omgeving, $r['id']]);
+    $r['omgeving'] = $omgeving;
 }
 // Steeds dezelfde uitkomst, ook bij een adres dat al bevestigd is (anders kan iemand nagaan wie er is aangemeld).
 if (empty($r['bevestigd_op']) && (empty($r['bevestigingsmail_op']) || $r['bevestigingsmail_op'] < time() - 86400)) {
     $link = cfg()['base_url'] . '/melding.php?b=' . $r['token'];
-    if (send_mail($email, 'Bevestig je aanmelding voor nieuwe ansichtkaarten van ' . $plaats, m_tekst_bevestig($plaats, $link))) {
+    if (send_mail($email, 'Bevestig je aanmelding voor nieuwe ansichtkaarten van ' . $plaats, m_tekst_bevestig($plaats, $link, !empty($r['omgeving'])))) {
         $db->prepare('UPDATE meldingen SET bevestigingsmail_op = ? WHERE id = ?')->execute([time(), $r['id']]);
     }
 }
