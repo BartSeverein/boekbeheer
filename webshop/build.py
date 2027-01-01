@@ -543,7 +543,7 @@ def config_php(cfg):
         "free_from_cents": cfg["free_shipping_from_cents"], "countries": cfg["countries"], "reserve_seconds": 1800,
         "rates": cfg["shipping_rates"], "postcard_cents": list(cfg["postcard_shipping_cents"]),
         "smtp": {"host": cfg["smtp_host"], "port": cfg["smtp_port"], "user": cfg["smtp_user"], "pass": cfg["smtp_pass"], "from": cfg["smtp_from"]},
-        "intime_key": cfg["intime_key"],
+        "intime_key": cfg["intime_key"], "cards_base": cfg.get("cards_base") or "",
     }
     text = json.dumps(data, ensure_ascii=False)
     return "<?php\n// Gegenereerd door build.py (bevat geheimen: niet delen).\nreturn json_decode(<<<'JSON'\n" + text + "\nJSON\n, true);\n"
@@ -966,7 +966,7 @@ def _write_server_files(out_dir, cfg, data_dir):
                         _lines.append(f"Redirect 301 {_o.rstrip('/')}/ {_n}")
         _redir = "\n".join(_lines) + "\n"
     _write(out_dir, ".htaccess", HTACCESS + _redir)
-    for name in ("lib.php", "checkout.php", "code.php", "search.php", "stock.php", "kaart.php", "purge.php", "webhook.php", "status.php", "mailtest.php"):
+    for name in ("lib.php", "checkout.php", "code.php", "search.php", "stock.php", "kaart.php", "melding.php", "purge.php", "webhook.php", "status.php", "mailtest.php"):
         src = HERE / "php" / name
         if not src.exists():
             raise RuntimeError(f"PHP-bestand ontbreekt: {src}")
