@@ -475,10 +475,10 @@ def _aantal_kaarten(n):
     return "1 oude ansichtkaart" if n == 1 else f"{n} oude ansichtkaarten"
 
 
-def pagina(titel, beschrijving, pad, body, cfg, extra_head="", extra_script=""):
+def pagina(titel, beschrijving, pad, body, cfg, extra_head="", extra_script="", noindex=False):
     from webshop import i18n
     from webshop.icons import icon
-    robots = "" if cfg["indexeren"] else '<meta name="robots" content="noindex">\n'
+    robots = "" if (cfg["indexeren"] and not noindex) else '<meta name="robots" content="noindex">\n'
     if pad == "/" and cfg.get("bing_verificatie"):   # Bing Webmaster Tools: verificatie met een meta-tag op de beginpagina
         extra_head += f'<meta name="msvalidate.01" content="{esc(cfg["bing_verificatie"])}">\n'
     canoniek = cfg["base"] + pad
@@ -758,6 +758,41 @@ OVER_MIJ = (
 )
 
 
+def foutpagina(code, provincies, cfg):
+    """404 (niet gevonden), 403 (geen toegang) en 500 (storing): dezelfde huisstijl als de rest van de site, nooit indexeren."""
+    if code == 404:
+        titel = "Pagina niet gevonden"
+        tekst = ("Deze kaart is mogelijk verkocht of de pagina bestaat niet meer. Zoek hierboven in het zoekvenster verder, "
+                 "bekijk alle kaarten of kies een provincie.")
+    elif code == 403:
+        titel = "Geen toegang"
+        tekst = "Deze pagina is niet bedoeld om te openen. Bekijk alle kaarten of zoek hierboven in het zoekvenster."
+    else:
+        titel = "Er ging iets mis"
+        tekst = "Er is een storing op de server. Probeer het over enkele minuten nog eens."
+    prov = " ".join(f'<a class="btn licht" href="/provincie/{slug(p)}/">{esc(p)}</a>' for p in provincies) if code == 404 else ""
+    body = (f"<h1>{esc(titel)}</h1>\n<p>{esc(tekst)}</p>\n<p><a class=\"btn\" href=\"/\">Alle kaarten</a></p>\n"
+            + (f"<p>{prov}</p>\n" if prov else ""))
+    return pagina(titel, titel, f"/{code}.html", body, cfg, noindex=True)
+
+
+HTACCESS_BEGIN = "# --- kaarten.severein.nl: foutpagina's (automatisch; wijzig niet tussen deze regels) ---"
+HTACCESS_EIND = "# --- einde foutpagina's ---"
+HTACCESS_BLOK = (HTACCESS_BEGIN + "\nErrorDocument 404 /404.html\nErrorDocument 403 /403.html\nErrorDocument 500 /500.html\n"
+                 "ErrorDocument 503 /500.html\n" + HTACCESS_EIND + "\n")
+
+
+def htaccess_met_foutpagina(bestaand):
+    """Zet het blok met de foutpagina's in de .htaccess die op de server staat (of maakt er een) en laat de rest ongemoeid."""
+    tekst = (bestaand or b"").decode("utf-8", errors="replace")
+    a, b = tekst.find(HTACCESS_BEGIN), tekst.find(HTACCESS_EIND)
+    if a >= 0 and b > a:
+        tekst = tekst[:a] + HTACCESS_BLOK + tekst[b + len(HTACCESS_EIND):].lstrip("\n")
+    else:
+        tekst = tekst.rstrip("\n") + ("\n\n" if tekst.strip() else "") + HTACCESS_BLOK
+    return tekst.encode("utf-8")
+
+
 def over_mij(cfg):
     from webshop import i18n
     return (f'<section class="aboutme"><h2>{esc(i18n.t("p_about_me", "nl"))}</h2><p>{esc(OVER_MIJ)}</p>'
@@ -851,6 +886,9 @@ def bouw(kaarten, perioden, provincies, dist, cfg):
 
     schrijf("index.html", indexpagina(kaarten, perioden, provincies, cfg))
     schrijf("feed.txt", merchant_feed(kaarten, cfg))
+    aanwezig_prov = [p for p in provincies if any(k["provincie"] == p for k in kaarten)]
+    for code in (404, 403, 500):
+        schrijf(f"{code}.html", foutpagina(code, aanwezig_prov, cfg))
     if cfg.get("indexnow_key"):
         schrijf(f"{cfg['indexnow_key']}.txt", cfg["indexnow_key"])   # IndexNow: bewijs dat deze site van ons is (de sleutel is niet geheim)
     urls = ["/"]
@@ -1016,6 +1054,7 @@ def main(argv):
     schrijf_huisstijl(dist, cfg)
     (dist / cfg["js"]).write_text(JS, encoding="utf-8")
     aantal = bouw(kaarten, perioden, provincies, dist, cfg)
+    (dist / ".htaccess").write_bytes(htaccess_met_foutpagina(remote.read_bytes(".htaccess")))
     print(f"Gebouwd: {aantal} pagina's; indexeren door Google: {'ja' if cfg['indexeren'] else 'nee (noindex)'}. Doelmap op de server: {root}")
 
     # Afbeeldingen die er al staan zijn niet opnieuw gebouwd: die niet als 'verouderd' verwijderen (alleen als de kaart er nog is).
@@ -1029,6 +1068,17 @@ def main(argv):
         except Exception as exc:
             print(f"IndexNow overgeslagen: {exc}")
     if execute and not result.get("failed"):
+        try:   # controle: geeft een onbekend adres nu de eigen foutpagina?
+            import urllib.error
+            import urllib.request
+            try:
+                with urllib.request.urlopen(cfg["base"] + "/bestaat-niet-controle/", timeout=20) as r:
+                    status, inhoud = r.status, r.read().decode("utf-8", "replace")
+            except urllib.error.HTTPError as e:
+                status, inhoud = e.code, e.read().decode("utf-8", "replace")
+            print(f"Live controle onbekend adres: HTTP {status}; eigen foutpagina = {'ja' if 'Pagina niet gevonden' in inhoud else 'nee'}.")
+        except Exception as exc:
+            print(f"Live controle onbekend adres overgeslagen: {exc}")
         conn2 = get_connection()
         try:
             meld_nieuwe_kaarten(conn2, kaarten, cfg, execute)
