@@ -620,7 +620,11 @@ def plaatstekst(plaats, lijst, alle, perioden, cfg):
             tel[t] += 1
     themas = [t for t, _n in sorted(tel.items(), key=lambda x: (-x[1], x[0]))[:5]]
     if themas:
-        intro += (" Het onderwerp is " if len(themas) == 1 else " De onderwerpen zijn ") + _lijst_nl([_klein(t) for t in themas]) + "."
+        if len(themas) == 1:
+            inleiding = " Het onderwerp is " if len(lijst) == 1 else " Een van de onderwerpen is "   # voor een bezoeker is 'onderwerp' breder dan ons thema
+        else:   # bij meerdere kaarten is de lijst een greep (maximaal vijf thema's), bij één kaart is hij compleet
+            inleiding = " De onderwerpen zijn onder andere " if len(lijst) > 1 else " De onderwerpen zijn "
+        intro += inleiding + _lijst_nl([_klein(t) for t in themas]) + "."
     prijzen = sorted(k["prijs"] for k in lijst)
     intro += f" De prijs is {euro(prijzen[0])}." if prijzen[0] == prijzen[-1] else f" De prijzen liggen tussen {euro(prijzen[0])} en {euro(prijzen[-1])}."
     regels = [f"Ik voeg regelmatig nieuwe ansichtkaarten toe, laat je e-mailadres achter als je een bericht wil ontvangen als er iets nieuws van {esc(plaats)} bijkomt."]
