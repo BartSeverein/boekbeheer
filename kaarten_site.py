@@ -206,7 +206,7 @@ def _lees_kaarten(conn, hv, ha):
         cur.execute(
             """
             SELECT k.kaartnummer, btrim(k.titel) AS titel, k.provincie, pl.naam AS plaats, k.periode, k.jaar_uitgave,
-                   k.beschreven, k.gelopen, k.stempeldoordruk, k.kleur, k.prijs, k.amount, k.opmerking,
+                   k.beschreven, k.gelopen, k.stempeldoordruk, k.kleur, k.prijs, k.amount, k.opmerking, k.created_at,
                    (SELECT CASE WHEN COALESCE(u.plaats, '') <> '' THEN u.naam || '; ' || u.plaats ELSE u.naam END
                     FROM kaart_uitgevers u WHERE u.id = k.uitgever_id) AS uitgever,
                    COALESCE((SELECT array_agg(t.thema ORDER BY t.is_hoofd DESC, t.thema) FROM kaart_thema_koppeling t
@@ -479,6 +479,8 @@ def pagina(titel, beschrijving, pad, body, cfg, extra_head="", extra_script=""):
     from webshop import i18n
     from webshop.icons import icon
     robots = "" if cfg["indexeren"] else '<meta name="robots" content="noindex">\n'
+    if pad == "/" and cfg.get("bing_verificatie"):   # Bing Webmaster Tools: verificatie met een meta-tag op de beginpagina
+        extra_head += f'<meta name="msvalidate.01" content="{esc(cfg["bing_verificatie"])}">\n'
     canoniek = cfg["base"] + pad
     instelling = json_in_script({"winkelwagen": BOEKENSHOP + "/winkelwagen/", "icoon": icon("cart_arrow_down")})
     logo = cfg.get("logo")
@@ -651,6 +653,25 @@ def lijstpagina(titel, intro, kaarten, pad, cfg, plaats=None, extra="", formulie
     return pagina(f"{titel} | Oude ansichtkaarten", intro, pad, body, cfg)
 
 
+MAANDEN = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"]
+NIEUW_AANTAL = 48
+
+
+def _datum_nl(d):
+    return f"{d.day} {MAANDEN[d.month - 1]} {d.year}"
+
+
+def nieuwpagina(kaarten, cfg):
+    """Vaste pagina met de laatst toegevoegde kaarten (de lijst staat al op created_at, nieuwste eerst): een reden om terug te komen."""
+    nieuwste = kaarten[:NIEUW_AANTAL]
+    datum = next((k["created_at"] for k in nieuwste if k.get("created_at")), None)
+    intro = f"De {len(nieuwste)} laatst toegevoegde oude ansichtkaarten, de nieuwste eerst."
+    if datum:
+        intro += f" De laatste kaart kwam binnen op {_datum_nl(datum)}."
+    intro += " Ik voeg regelmatig nieuwe kaarten toe, dus kom gerust terug."
+    return lijstpagina("Nieuw binnen", intro, nieuwste, "/nieuw/", cfg)
+
+
 def detailpagina(k, alle, cfg):
     from webshop.icons import icon
     rijen = []
@@ -729,6 +750,7 @@ def indexpagina(kaarten, perioden, provincies, cfg):
     statisch = "\n".join(kaartje(k) for k in kaarten[:PER_PAGINA_INDEX])
     body = f"""<h1>Oude ansichtkaarten</h1>
 <p class="intro">Stads- en dorpsgezichten, klederdrachten, kerken, spoor- en tramwegen en nog veel meer: echte oude ansichtkaarten. Voor de verzamelaar of gewoon voor wie van geschiedenis houdt.</p>
+<p><a href="/nieuw/">Nieuw binnen: bekijk de laatst toegevoegde kaarten &rarr;</a></p>
 <div class="filters">
 <input id="f-zoek" type="search" placeholder="Zoek in kaarten">
 <select id="f-prov"><option value="">Alle provincies</option>{opties(aanwezig_prov)}</select>
@@ -849,7 +871,11 @@ def bouw(kaarten, perioden, provincies, dist, cfg):
 
     schrijf("index.html", indexpagina(kaarten, perioden, provincies, cfg))
     schrijf("feed.txt", merchant_feed(kaarten, cfg))
-    urls = ["/"]
+    schrijf("nieuw/index.html", nieuwpagina(kaarten, cfg))
+    if cfg.get("indexnow_key"):
+        schrijf(f"{cfg['indexnow_key']}.txt", cfg["indexnow_key"])   # IndexNow: bewijs dat deze site van ons is (de sleutel is niet geheim)
+    urls = ["/", "/nieuw/"]
+    nieuwste_dag = next((k["created_at"].date().isoformat() for k in kaarten if k.get("created_at")), None)
     for k in kaarten:
         schrijf(f"kaart/{k['kaartnummer']}/index.html", detailpagina(k, kaarten, cfg))
         urls.append(f"/kaart/{k['kaartnummer']}/")
@@ -877,7 +903,8 @@ def bouw(kaarten, perioden, provincies, dist, cfg):
 
     if cfg["indexeren"]:
         sitemap = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
-        sitemap += [f"<url><loc>{esc(cfg['base'] + u)}</loc></url>" for u in urls]
+        sitemap += [f"<url><loc>{esc(cfg['base'] + u)}</loc>"
+                    + (f"<lastmod>{nieuwste_dag}</lastmod>" if nieuwste_dag and u in ("/", "/nieuw/") else "") + "</url>" for u in urls]
         sitemap.append("</urlset>")
         schrijf("sitemap.xml", "\n".join(sitemap) + "\n")
         schrijf("robots.txt", f"User-agent: *\nAllow: /\nSitemap: {cfg['base']}/sitemap.xml\n")
@@ -906,6 +933,10 @@ def maak_cfg():
         "jaar": max(2027, __import__("datetime").date.today().year),   # alvast 2027 in de footer
         "wwk_id": (os.environ.get("WEBWINKELKEUR_ID") or "").strip(),
         "promo": promo,
+        "bing_verificatie": re.sub(r"[^A-Za-z0-9]", "", os.environ.get("KAARTEN_BING_VERIFICATIE") or ""),   # alleen de code uit de meta-tag van Bing
+        # IndexNow (Bing e.a.): zelfde instellingen en sleutel als de boekenshop; de sleutel staat als <sleutel>.txt in de webroot van deze site
+        "indexnow": (os.environ.get("WEBSHOP_INDEXNOW") or "ja").strip().lower() not in ("0", "nee", "no", "false", "uit"),
+        "indexnow_key": (os.environ.get("WEBSHOP_INDEXNOW_KEY") or "ac521e5d3a869fae5b03ae10cbdda04d").strip(),
     }
 
 
@@ -1010,7 +1041,14 @@ def main(argv):
 
     # Afbeeldingen die er al staan zijn niet opnieuw gebouwd: die niet als 'verouderd' verwijderen (alleen als de kaart er nog is).
     result = deploy(remote, dist, mode="full", execute=execute, keep=behouden, allow_overwrite=overwrite, log=print)
+    changed = result.pop("changed_rels", [])
     print(result)
+    if execute and cfg["indexeren"] and cfg["indexnow"] and changed:
+        try:   # een melding aan zoekmachines mag het publiceren nooit tegenhouden
+            from webshop.indexnow import notify
+            notify({**cfg, "base_url": cfg["base"]}, changed, log=print)
+        except Exception as exc:
+            print(f"IndexNow overgeslagen: {exc}")
     if execute and not result.get("failed"):
         conn2 = get_connection()
         try:
