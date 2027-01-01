@@ -521,6 +521,112 @@ def voeg_plaatsen_samen(van_id, naar_id):
     clear_lijsten()
 
 
+# ---------- Buurplaatsen ----------
+
+def buren_tabel_aanwezig():
+    """False zolang kaart_plaats_buren.sql nog niet is uitgevoerd."""
+    try:
+        return bool(_query("SELECT to_regclass('public.kaart_plaats_buren') AS t")[0]["t"])
+    except Exception:
+        return False
+
+
+def buren_per_plaats(provincie=None):
+    """{plaats_id: [buurnaam, ...]} (dichtstbijzijnde eerst), eventueel alleen voor de plaatsen van één provincie."""
+    if not buren_tabel_aanwezig():
+        return {}
+    rows = _query(
+        """
+        SELECT b.plaats_id, bp.naam AS buur FROM kaart_plaats_buren b
+        JOIN kaart_plaatsen p ON p.id = b.plaats_id JOIN kaart_plaatsen bp ON bp.id = b.buur_id
+        WHERE (%(p)s::text IS NULL OR p.provincie = %(p)s) ORDER BY b.plaats_id, b.volgorde, lower(bp.naam)
+        """,
+        {"p": provincie},
+    )
+    out = {}
+    for r in rows:
+        out.setdefault(r["plaats_id"], []).append(r["buur"])
+    return out
+
+
+def plaatsen_export():
+    """Rijen voor het exportbestand: Plaats, Buurplaatsen, Provincie, Kaarten (alle provincies)."""
+    rows = _query(
+        """
+        SELECT p.id, p.provincie, p.naam, (SELECT count(*) FROM kaarten k WHERE k.plaats_id = p.id) AS kaarten
+        FROM kaart_plaatsen p ORDER BY p.provincie, lower(p.naam)
+        """
+    )
+    buren = buren_per_plaats()
+    return [{"Plaats": r["naam"], "Buurplaatsen": "; ".join(buren.get(r["id"], [])), "Provincie": r["provincie"], "Kaarten": int(r["kaarten"])}
+            for r in rows]
+
+
+def buren_importeren(regels):
+    """
+    regels: [(plaats, buren_tekst, provincie of None)]. Buren gescheiden door ; , of | (dichtstbijzijnde eerst). De buren van elke plaats
+    in de lijst worden vervangen door wat erin staat; plaatsen die niet in de lijst staan blijven ongemoeid.
+    Geeft {'plaatsen': n, 'koppelingen': n, 'onbekend': [...], 'dubbelzinnig': [...]}; alles of niets (bij een fout verandert er niets).
+    """
+    import re
+    if not buren_tabel_aanwezig():
+        raise ValueError("De tabel voor buurplaatsen bestaat nog niet. Voer kaart_plaats_buren.sql uit in Supabase.")
+    alle = _query("SELECT id, provincie, naam FROM kaart_plaatsen")
+    alias = _query("SELECT a.alias, p.id, p.provincie, p.naam FROM kaart_plaats_alias a JOIN kaart_plaatsen p ON p.provincie = a.provincie AND p.naam = a.plaats")
+    per_naam = {}
+    for r in alle:
+        per_naam.setdefault(r["naam"].strip().lower(), {})[r["id"]] = r
+    for r in alias:
+        per_naam.setdefault((r["alias"] or "").strip().lower(), {})[r["id"]] = r
+
+    def zoek(naam, voorkeur_prov=None):
+        kand = list(per_naam.get((naam or "").strip().lower(), {}).values())
+        if voorkeur_prov:
+            eigen = [k for k in kand if k["provincie"].lower() == voorkeur_prov.strip().lower()]
+            if len(eigen) == 1:
+                return eigen[0], None
+        if len(kand) == 1:
+            return kand[0], None
+        return None, ("onbekend" if not kand else "dubbelzinnig")
+
+    onbekend, dubbelzinnig, koppelingen, plaatsen, bijgewerkt = [], [], [], 0, set()
+    for plaats, tekst, prov in regels:
+        if not (plaats or "").strip():
+            continue
+        p, fout = zoek(plaats, prov)
+        if not p:
+            (onbekend if fout == "onbekend" else dubbelzinnig).append(plaats.strip())
+            continue
+        plaatsen += 1
+        bijgewerkt.add(p["id"])
+        gezien = set()
+        for volgorde, naam in enumerate(x.strip() for x in re.split(r"[;,|\n]+", tekst or "") if x.strip()):
+            b, fout = zoek(naam, p["provincie"])
+            if not b:
+                (onbekend if fout == "onbekend" else dubbelzinnig).append(f"{naam} (buur van {p['naam']})")
+                continue
+            if b["id"] == p["id"] or b["id"] in gezien:
+                continue
+            gezien.add(b["id"])
+            koppelingen.append((p["id"], b["id"], len(gezien)))
+    conn = _connect()
+    try:
+        with conn.cursor() as cur:
+            ids = sorted(bijgewerkt)
+            if ids:
+                cur.execute("DELETE FROM kaart_plaats_buren WHERE plaats_id = ANY(%(i)s)", {"i": ids})
+            for a, b, v in koppelingen:
+                cur.execute("INSERT INTO kaart_plaats_buren (plaats_id, buur_id, volgorde) VALUES (%(a)s, %(b)s, %(v)s) ON CONFLICT DO NOTHING",
+                            {"a": a, "b": b, "v": v})
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return {"plaatsen": plaatsen, "koppelingen": len(koppelingen), "onbekend": onbekend, "dubbelzinnig": dubbelzinnig}
+
+
 def voeg_provincie_toe(naam):
     naam = (naam or "").strip()
     if not naam:
