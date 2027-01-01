@@ -151,7 +151,8 @@ if (isset($_POST['t'])) {
         $totaal = count($kaarten); $getoond = array_slice($kaarten, 0, 25);
         $afmeld = cfg()['base_url'] . '/melding.php?s=' . $r['token'];
         $onderwerp = ($totaal === 1 ? 'Nieuwe ansichtkaart van ' : 'Nieuwe ansichtkaarten van ') . $r['plaats'] . ($ander ? ' en omgeving' : '');
-        if (send_mail($r['email'], $onderwerp, m_tekst_nieuw($r['plaats'], $getoond, $totaal, $plaats_url, $afmeld, $ander))) {
+        $tekst = m_tekst_nieuw($r['plaats'], $getoond, $totaal, $plaats_url, $afmeld, $ander);
+        if (send_mail($r['email'], $onderwerp, $tekst, mail_html_van_tekst($tekst))) {
             $verzonden++;
             $db->prepare('UPDATE meldingen SET laatste_mail = ? WHERE id = ?')->execute([time(), $r['id']]);
         } else { $mislukt++; }
@@ -191,7 +192,8 @@ if (!$r) {
 // Steeds dezelfde uitkomst, ook bij een adres dat al bevestigd is (anders kan iemand nagaan wie er is aangemeld).
 if (empty($r['bevestigd_op']) && (empty($r['bevestigingsmail_op']) || $r['bevestigingsmail_op'] < time() - 86400)) {
     $link = cfg()['base_url'] . '/melding.php?b=' . $r['token'];
-    if (send_mail($email, 'Bevestig je aanmelding voor nieuwe ansichtkaarten van ' . $plaats, m_tekst_bevestig($plaats, $link, !empty($r['omgeving'])))) {
+    $tekst = m_tekst_bevestig($plaats, $link, !empty($r['omgeving']));
+    if (send_mail($email, 'Bevestig je aanmelding voor nieuwe ansichtkaarten van ' . $plaats, $tekst, mail_html_van_tekst($tekst))) {
         $db->prepare('UPDATE meldingen SET bevestigingsmail_op = ? WHERE id = ?')->execute([time(), $r['id']]);
     }
 }

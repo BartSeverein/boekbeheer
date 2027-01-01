@@ -344,7 +344,25 @@ function mail_log($msg) {
 }
 
 // Verstuurt via SMTP (als WEBSHOP_SMTP_* is ingesteld), anders via PHP mail(). Geeft true/false terug en schrijft altijd een regel in mail.log.
-function smtp_send($to, $subject, $text, $from, $fromname, $reply) {
+// Inhoud van een mail: alleen tekst, of (met $html) tekst + HTML naast elkaar zodat links aanklikbaar zijn. Geeft [kopregels zonder afsluitende regeleinden, body].
+function mail_inhoud($text, $html = null) {
+    if ($html === null || $html === '') {
+        return ["Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64", chunk_split(base64_encode($text), 76, "\r\n")];
+    }
+    $b = '=_' . bin2hex(random_bytes(8));
+    $deel = function ($type, $inhoud) { return "Content-Type: $type; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($inhoud), 76, "\r\n"); };
+    return ["Content-Type: multipart/alternative; boundary=\"$b\"",
+        "--$b\r\n" . $deel('text/plain', $text) . "--$b\r\n" . $deel('text/html', $html) . "--$b--\r\n"];
+}
+
+// Eenvoudige HTML-versie van een tekstmail: alinea's blijven staan en webadressen worden links.
+function mail_html_van_tekst($text) {
+    $h = htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+    $h = preg_replace('#(https?://[^\s<]+)#', '<a href="$1">$1</a>', $h);
+    return '<div style="font-family:Segoe UI,Arial,sans-serif;font-size:15px;line-height:1.5;color:#1d1d1f">' . nl2br($h) . '</div>';
+}
+
+function smtp_send($to, $subject, $text, $from, $fromname, $reply, $html = null) {
     $c = cfg()['smtp'] ?? [];
     $host = $c['host'] ?? ''; $port = (int)($c['port'] ?? 587);
     $user = $c['user'] ?? ''; $pass = $c['pass'] ?? '';
@@ -382,16 +400,16 @@ function smtp_send($to, $subject, $text, $from, $fromname, $reply) {
     $msgid = bin2hex(random_bytes(8)) . '@' . $ehlo;
     $head = "Date: " . date('r') . "\r\nMessage-ID: <" . $msgid . ">\r\nFrom: =?UTF-8?B?" . base64_encode($fromname) . "?= <" . $from . ">\r\n"
         . "To: <" . $to . ">\r\nReply-To: " . $reply . "\r\nSubject: =?UTF-8?B?" . base64_encode($subject) . "?=\r\nMIME-Version: 1.0\r\n"
-        . "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n";
-    $body = chunk_split(base64_encode($text), 76, "\r\n");
-    fwrite($fp, $head . $body . ".\r\n");
+        ;
+    [$ctype, $body] = mail_inhoud($text, $html);
+    fwrite($fp, $head . $ctype . "\r\n\r\n" . $body . ".\r\n");
     $r = $read();
     if (substr($r, 0, 3) !== '250') { return $fail('verzenden: ' . trim($r)); }
     @fwrite($fp, "QUIT\r\n"); @fclose($fp);
     return true;
 }
 
-function send_mail($to, $subject, $text) {
+function send_mail($to, $subject, $text, $html = null) {
     $c = cfg();
     if (!$to || !filter_var($to, FILTER_VALIDATE_EMAIL)) { mail_log('ongeldig adres: ' . $to); return false; }
     $host = preg_replace('/^www\./', '', (string)parse_url($c['base_url'], PHP_URL_HOST));
@@ -399,17 +417,23 @@ function send_mail($to, $subject, $text) {
     $smtp = $c['smtp'] ?? [];
     if (!empty($smtp['host'])) {
         $from = $smtp['from'] ?: (strpos($smtp['user'] ?? '', '@') !== false ? $smtp['user'] : 'webshop@' . $host);
-        $res = smtp_send($to, $subject, $text, $from, $c['name'], $reply);
+        $res = smtp_send($to, $subject, $text, $from, $c['name'], $reply, $html);
         mail_log(($res === true ? 'verzonden (SMTP)' : 'MISLUKT (SMTP: ' . $res . ')') . ' aan ' . $to . ': ' . $subject);
         return $res === true;
     }
     // Afzender op het eigen domein: veel hosters weigeren (of markeren als spam) mail met een @gmail.com-afzender.
     $from = 'webshop@' . $host;
     $name = '=?UTF-8?B?' . base64_encode($c['name']) . '?=';
-    $headers = "From: " . $name . " <" . $from . ">\r\nReply-To: " . $reply . "\r\nMIME-Version: 1.0\r\n"
-        . "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n";
-    $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $text, $headers, '-f' . $from);
-    if (!$ok) { $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $text, $headers); }
+    if ($html !== null && $html !== '') {
+        [$ctype, $inhoud] = mail_inhoud($text, $html);
+        $headers = "From: " . $name . " <" . $from . ">\r\nReply-To: " . $reply . "\r\nMIME-Version: 1.0\r\n" . $ctype . "\r\n";
+    } else {
+        $inhoud = $text;
+        $headers = "From: " . $name . " <" . $from . ">\r\nReply-To: " . $reply . "\r\nMIME-Version: 1.0\r\n"
+            . "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n";
+    }
+    $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $inhoud, $headers, '-f' . $from);
+    if (!$ok) { $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $inhoud, $headers); }
     mail_log(($ok ? 'verzonden' : 'MISLUKT') . ' (mail()) aan ' . $to . ': ' . $subject);
     return $ok;
 }
