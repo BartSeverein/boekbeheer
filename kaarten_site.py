@@ -332,6 +332,10 @@ PDOK_ZOEKNAAM = {
     "monnikendam": "Monnickendam",
     "zuidscharwoude": "Zuid-Scharwoude",
     "oud valkeveen": "Naarden",   # wijk van Naarden, geen eigen woonplaats
+    # Dorpen die PDOK niet teruggeeft: de ligging van een plaats vlakbij is voor de buurplaatsen (binnen 25 km) nauwkeurig genoeg
+    "kollumerzwaag": "Kollum",
+    "metslawier": "Dokkum",
+    "oosternijkerk": "Dokkum",
 }
 
 
