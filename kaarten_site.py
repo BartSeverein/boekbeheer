@@ -638,7 +638,7 @@ def plaatstekst(plaats, lijst, alle, perioden, cfg):
         n_ander = sum(1 for k in alle if k["provincie"] == prov and k["plaats"] != plaats and k["plaats"] not in buren)
         if n_ander:
             link = f'<a href="/provincie/{slug(prov)}/">{esc(prov_tekst(prov))}</a> ({n_ander})'
-            regels.append(("Of alle andere kaarten uit " if buren else "Bekijk ook alle andere oude ansichtkaarten uit ") + link + ".")
+            regels.append(("Of alle andere kaarten uit " if buren else "Bekijk ook alle andere oude prentbriefkaarten uit ") + link + ".")
     return intro, " " + " ".join(regels), meldformulier(plaats, f"/plaats/{slug(plaats)}/", bool(buren))
 
 
@@ -709,7 +709,7 @@ def detailpagina(k, alle, cfg):
 <table>{''.join(rijen)}</table>
 <div class="tags">{themas}</div>
 {opm}
-<p class="klein" style="margin-top:1.5rem">De prijs is een vaste prijs, biedingen worden niet geaccepteerd. De getoonde voor- en achterkant kunnen in werkelijkheid licht afwijken qua kleur of tint door beperkingen van de scan- en weergavetechnieken. Verzendkosten zijn {esc(cfg['verzending'])} binnen Nederland, ongeacht het aantal kaarten (bij een bestelling met boeken geldt het hoogste tarief, niet opgeteld). Kaarten worden verstuurd met kartonnen bescherming in de envelop en altijd weggebracht naar een PostNL-punt en nooit naar een buitenbus in verband met weersinvloeden en kans op vandalisme.</p>
+<p class="klein" style="margin-top:1.5rem">De prijs is een vaste prijs, biedingen worden niet geaccepteerd. De getoonde voor- en achterkant van de prentbriefkaart kunnen in werkelijkheid licht afwijken qua kleur of tint door beperkingen van de scan- en weergavetechnieken. Verzendkosten zijn {esc(cfg['verzending'])} binnen Nederland, ongeacht het aantal kaarten (bij een bestelling met boeken geldt het hoogste tarief, niet opgeteld). Ansichten worden verstuurd met kartonnen bescherming in de envelop en altijd weggebracht naar een PostNL-punt en nooit naar een buitenbus in verband met weersinvloeden en kans op vandalisme.</p>
 {kruisverkoop(k["plaats"], cfg)}
 </div></div>
 {meer}"""
@@ -762,8 +762,8 @@ def indexpagina(kaarten, perioden, provincies, cfg):
 
 OVER_MIJ = (
     "Ik ben Bart Severein. Ik verzamel sinds mijn vroege jeugd ansichtkaarten, eerst met als thema autobussen maar al heel lang luchtfotokaarten. "
-    "Het verzamelen van kaarten zit mij in het bloed: mijn ouders waren de helaas inmiddels overleden Gerrit en Fien, de bekende verzamelaars van "
-    "spoor- en tramwegen die sinds 1962 bijna wekelijks markten en ruilbeurzen bezochten. Een flink deel van mijn aanbod in deze webshop zijn dan ook "
+    "Het verzamelen van prentbriefkaarten zit mij in het bloed: mijn ouders waren de helaas inmiddels overleden Gerrit en Fien, de bekende verzamelaars van "
+    "spoor- en tramwegen die sinds 1962 bijna wekelijks markten en ruilbeurzen voor prentbriefkaarten bezochten. Een flink deel van mijn aanbod in deze webshop zijn dan ook "
     "de vele ruilkaarten die ik van ze heb mogen erven. Maar door mijn brede netwerk van andere kaartenliefhebbers groeit het aanbod ook langs andere "
     "wegen. Kom gerust regelmatig terug: duizenden kaarten toevoegen kost tijd maar wellicht voeg ik de parels toe die jij zoekt!"
 )
