@@ -426,7 +426,11 @@ def bereken_buren(conn, kaarten, geocoder=geocodeer_plaats, max_zoek=600, log=pr
                 punten.setdefault(naam, (r["lat"], r["lon"]))
         for naam, p in punten.items():
             dichtbij = sorted((_afstand_km(p, q), n) for n, q in punten.items() if n != naam)
-            uit[naam] = [n for d, n in dichtbij if 0.05 < d <= 25][:10]
+            gekozen = [(d, n) for d, n in dichtbij if 0.05 < d <= 25][:10]
+            uit[naam] = [n for d, n in gekozen]
+            ver = [f"{n} {d:.0f} km" for d, n in gekozen if d > 15]
+            if ver:   # controle op vreemde buren (verkeerde ligging of water ertussen): zichtbaar in het log
+                log(f"Buren van {naam} op meer dan 15 km hemelsbreed: {', '.join(ver)} (eigen ligging {p[0]:.3f}, {p[1]:.3f}).")
     except Exception as exc:
         conn.rollback()
         log(f"Buren uit ligging overgeslagen: {exc}")
