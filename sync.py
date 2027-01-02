@@ -4562,14 +4562,72 @@ class BackupProblem(Exception):
     """De back-up is niet (veilig) op de bedoelde plek gekomen; het draaien van de job wordt 'rood'."""
 
 
-def _build_backup_zip(today_str, books_rows, orders_rows):
-    """Eén gecomprimeerd zip-bestand met boeken_JJJJ-MM-DD.csv en orders_JJJJ-MM-DD.csv (CSV comprimeert zeer goed)."""
+def _build_backup_zip(today_str, books_rows, orders_rows, extra_files=None):
+    """Eén gecomprimeerd zip-bestand met boeken_JJJJ-MM-DD.csv en orders_JJJJ-MM-DD.csv (CSV comprimeert zeer goed),
+    plus eventueel extra bestanden [(naam, bytes)], bijvoorbeeld de tabellen van de ansichtkaarten en de meldingen."""
     import zipfile
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         archive.writestr(f"boeken_{today_str}.csv", _rows_to_csv_bytes(books_rows))
         archive.writestr(f"orders_{today_str}.csv", _rows_to_csv_bytes(orders_rows))
+        for name, data in (extra_files or []):
+            archive.writestr(name, data)
     return buffer.getvalue()
+
+
+def _kaarten_backup_files(conn, today_str):
+    """
+    Alle tabellen van de ansichtkaarten (naam begint met 'kaart') als CSV, voor de dagelijkse back-up.
+    De scans (voorkant/achterkant, bytea) zitten er NIET in (te groot): in plaats daarvan komen per scan de grootte (_scan_bytes)
+    en het controlegetal (_scan_md5) in de CSV, zodat je kunt zien of een scan er nog is en niet veranderd is. De scans zelf
+    staan in de database en dus in de dagelijkse database-back-up van Supabase.
+    Geeft (bestanden, aantallen) terug: bestanden = [(naam, bytes)], aantallen = {tabel: aantal rijen}.
+    """
+    files, counts = [], {}
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name LIKE 'kaart%' ORDER BY table_name"
+        )
+        tables = [r["table_name"] for r in cur.fetchall()]
+        for table in tables:
+            cur.execute(
+                "SELECT column_name, data_type FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = %s ORDER BY ordinal_position", (table,)
+            )
+            columns = cur.fetchall()
+            parts = []
+            for c in columns:
+                name = c["column_name"].replace('"', '""')
+                if c["data_type"] == "bytea":
+                    parts.append(f'octet_length("{name}") AS "{name}_scan_bytes", md5("{name}") AS "{name}_scan_md5"')
+                else:
+                    parts.append(f'"{name}"')
+            cur.execute(f'SELECT {", ".join(parts)} FROM "{table.replace(chr(34), chr(34) * 2)}" ORDER BY 1')
+            rows = cur.fetchall()
+            counts[table] = len(rows)
+            files.append((f"{table}_{today_str}.csv", _rows_to_csv_bytes(rows)))
+    return files, counts
+
+
+def _meldingen_backup_file(today_str):
+    """
+    De aanmeldingen voor mails over nieuwe kaarten staan op de server van severein.nl (melding.php), niet in de database.
+    Haalt de lijst op met dezelfde sleutel als het dashboard (WEBSHOP_DATA_KEY, WEBSHOP_BASE_URL) en geeft (bestand, aantal)
+    terug, of (None, None) als de sleutel niet is ingesteld. Bij een fout volgt een uitzondering.
+    """
+    key = (os.environ.get("WEBSHOP_DATA_KEY") or "").strip()
+    if not key:
+        return None, None
+    base = (os.environ.get("WEBSHOP_BASE_URL") or "https://severein.nl").strip().rstrip("/")
+    token = hashlib.sha256(("melding|" + key).encode()).hexdigest()
+    resp = requests.post(base + "/melding.php", data={"t": token, "a": "lijst"}, timeout=30)
+    resp.raise_for_status()
+    data = resp.json()
+    if not data.get("ok"):
+        raise RuntimeError("melding.php gaf geen ok (staat het bestand op de server, en klopt WEBSHOP_DATA_KEY?)")
+    rows = data.get("rijen") or []
+    return (f"meldingen_{today_str}.csv", _rows_to_csv_bytes(rows)), len(rows)
 
 
 def restore_listing_dates(csv_path, execute=False):
@@ -4783,10 +4841,28 @@ def send_daily_csv_export():
             orders_rows = cur.fetchall()
 
         today_str = dt.datetime.now(dt.timezone.utc).date().isoformat()
-        zip_bytes = _build_backup_zip(today_str, books_rows, orders_rows)
+        # Ansichtkaarten en meldingen: een mislukking daarvan stopt de back-up van boeken en orders niet, maar wordt wel gemeld.
+        extra_files, warnings, kaart_tekst = [], [], ""
+        try:
+            kaart_files, kaart_counts = _kaarten_backup_files(conn, today_str)
+            extra_files += kaart_files
+            if "kaarten" in kaart_counts:
+                kaart_tekst = f", {kaart_counts['kaarten']} kaarten"
+        except Exception as e:
+            conn.rollback()
+            warnings.append(f"de ansichtkaarten zitten NIET in deze back-up ({e})")
+        try:
+            melding_file, melding_n = _meldingen_backup_file(today_str)
+            if melding_file:
+                extra_files.append(melding_file)
+                kaart_tekst += f", {melding_n} aanmeldingen"
+        except Exception as e:
+            warnings.append(f"de aanmeldingen voor nieuwe kaarten zitten NIET in deze back-up ({e})")
+        zip_bytes = _build_backup_zip(today_str, books_rows, orders_rows, extra_files)
         filename = f"boekbeheer_back-up_{today_str}.zip"
         size_mb = len(zip_bytes) / 1024 / 1024
-        summary = f"{len(books_rows)} boeken, {len(orders_rows)} orders, {size_mb:.1f} MB"
+        summary = f"{len(books_rows)} boeken, {len(orders_rows)} orders{kaart_tekst}, {size_mb:.1f} MB"
+        warn_text = ("\n\nLet op: " + "; ".join(warnings) + ".") if warnings else ""
         can_attach = len(zip_bytes) <= EMAIL_MAX_ATTACHMENT_BYTES
         subject = f"Dagelijkse back-up ({today_str})"
 
@@ -4821,7 +4897,8 @@ def send_daily_csv_export():
                 + (f" Vandaag {_n(pruned, 'is 1 oudere back-up', f'zijn {pruned} oudere back-ups')} opgeruimd." if pruned else "")
                 + f"\n\nBestand: {filename}\n"
                 f"Open Dropbox (inloggen vereist): {dropbox_backup.DROPBOX_FOLDER_URL}\n\n"
-                f"Er is bewust geen openbare link gemaakt, omdat de back-up persoonsgegevens van kopers bevat."
+                f"Er is bewust geen openbare link gemaakt, omdat de back-up persoonsgegevens van kopers en e-mailadressen van aanmelders bevat."
+                + warn_text
             )
             if prune_error:
                 body += f"\n\nLet op: oude back-ups opruimen lukte niet ({prune_error}). Dit is geen probleem voor de back-up van vandaag."
@@ -4829,6 +4906,8 @@ def send_daily_csv_export():
             detail = f"back-up in Dropbox gezet ({summary})"
             if pruned:
                 detail += f", {pruned} oude opgeruimd"
+            if warnings:
+                detail += "; let op: " + "; ".join(warnings)
             if prune_error:
                 detail += f"; opruimen mislukt: {prune_error}"
             _log(conn, "export", "daily_csv", "ok", detail)
@@ -4843,6 +4922,7 @@ def send_daily_csv_export():
                     body=(
                         f"Bijgevoegd: een volledige export van je boeken ({len(books_rows)}) en orders ({len(orders_rows)}) "
                         f"van vandaag, als eenvoudige back-up tegen dataverlies ({size_mb:.1f} MB, gezipt)."
+                        + warn_text
                     ),
                     attachments=[(filename, zip_bytes, "application/zip")],
                 )
