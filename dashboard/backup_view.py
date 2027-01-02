@@ -30,7 +30,11 @@ class BackupReadError(Exception):
 
 
 def _read_csv_bytes(data):
-    return pd.read_csv(io.BytesIO(data), dtype=str, keep_default_na=False, encoding="utf-8-sig")
+    """Leest een CSV als tekst. Een lege tabel (alleen een BOM, geen kolomkoppen) geeft een lege tabel in plaats van een fout."""
+    try:
+        return pd.read_csv(io.BytesIO(data), dtype=str, keep_default_na=False, encoding="utf-8-sig")
+    except pd.errors.EmptyDataError:
+        return pd.DataFrame()
 
 
 def _kind_of(name, frame):
@@ -212,8 +216,12 @@ def read_backup_extra(files):
                 continue
             if table == "meldingen":
                 meldingen = _read_csv_bytes(content)
+                if meldingen.empty and not len(meldingen.columns):
+                    meldingen = pd.DataFrame(columns=["id", "email", "plaats", "omgeving", "aangemeld_op", "bevestigd_op", "laatste_mail"])
             elif table == "kaarten":
-                kaarten = _to_numeric(_read_csv_bytes(content), ["prijs", "amount", "plaats_id"])
+                frame = _read_csv_bytes(content)
+                if len(frame.columns):
+                    kaarten = _to_numeric(frame, ["prijs", "amount", "plaats_id"])
             elif table.startswith("kaart"):
                 tabellen[table] = _read_csv_bytes(content)
     return {"kaarten": kaarten, "meldingen": meldingen, "tabellen": tabellen}
