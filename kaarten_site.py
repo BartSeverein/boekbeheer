@@ -705,7 +705,7 @@ def detailpagina(k, alle, cfg):
     gelijk = [x for x in alle if x["kaartnummer"] != k["kaartnummer"] and k["plaats"] and x["plaats"] == k["plaats"]][:6]
     meer = ""
     if gelijk:
-        meer = f'<h2>Meer uit {esc(k["plaats"])}</h2>\n<ul class="grid kgrid">\n' + "\n".join(kaartje(x) for x in gelijk) + "\n</ul>"
+        meer = f'<div data-nosnippet><h2>Meer uit {esc(k["plaats"])}</h2>\n<ul class="grid kgrid">\n' + "\n".join(kaartje(x) for x in gelijk) + "\n</ul></div>"
     body = f"""<p class="klein">{kruimel}</p>
 <div class="detail">
 <div><img src="/{esc(k['img_v'])}" alt="{esc(k['titel'])}, voorkant"><img src="/{esc(k['img_a'])}" alt="{esc(k['titel'])}, achterkant" loading="lazy"></div>
