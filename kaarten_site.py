@@ -800,14 +800,32 @@ HTACCESS_BLOK = (HTACCESS_BEGIN + "\nErrorDocument 404 /404.html\nErrorDocument 
                  "ErrorDocument 503 /500.html\n" + HTACCESS_EIND + "\n")
 
 
-def htaccess_met_foutpagina(bestaand):
-    """Zet het blok met de foutpagina's in de .htaccess die op de server staat (of maakt er een) en laat de rest ongemoeid."""
-    tekst = (bestaand or b"").decode("utf-8", errors="replace")
-    a, b = tekst.find(HTACCESS_BEGIN), tekst.find(HTACCESS_EIND)
+# Hotlinkbeveiliging: de scans in /i/ worden alleen getoond op onze eigen site, of zonder verwijzer (Google Merchant, WhatsApp, Facebook,
+# rechtstreeks openen) of via een zoekmachine (Google Afbeeldingen e.d.). Op andermans site geeft de afbeelding een 403.
+HOTLINK_BEGIN = "# --- kaarten.severein.nl: hotlinkbeveiliging afbeeldingen (automatisch; wijzig niet tussen deze regels) ---"
+HOTLINK_EIND = "# --- einde hotlinkbeveiliging ---"
+HOTLINK_BLOK = (HOTLINK_BEGIN + "\n<IfModule mod_rewrite.c>\nRewriteEngine On\n"
+                "RewriteCond %{REQUEST_URI} ^/i/ [NC]\n"
+                "RewriteCond %{HTTP_REFERER} !^$\n"
+                "RewriteCond %{HTTP_REFERER} !^https?://([a-z0-9-]+\\.)*severein\\.nl(:[0-9]+)?(/|$) [NC]\n"
+                "RewriteCond %{HTTP_REFERER} !^https?://([a-z0-9-]+\\.)*(google|bing|duckduckgo|yahoo|ecosia|qwant|startpage|yandex|brave)\\.[a-z.]+(/|$) [NC]\n"
+                "RewriteRule \\.(webp|jpe?g|png|gif)$ - [F,NC]\n</IfModule>\n" + HOTLINK_EIND + "\n")
+
+
+def _zet_blok(tekst, begin, eind, blok):
+    a, b = tekst.find(begin), tekst.find(eind)
     if a >= 0 and b > a:
-        tekst = tekst[:a] + HTACCESS_BLOK + tekst[b + len(HTACCESS_EIND):].lstrip("\n")
-    else:
-        tekst = tekst.rstrip("\n") + ("\n\n" if tekst.strip() else "") + HTACCESS_BLOK
+        rest = tekst[b + len(eind):].lstrip("\n")
+        return tekst[:a] + blok + ("\n" + rest if rest else "")
+    return tekst.rstrip("\n") + ("\n\n" if tekst.strip() else "") + blok
+
+
+def htaccess_met_foutpagina(bestaand):
+    """Zet het blok met de foutpagina's en dat van de hotlinkbeveiliging in de .htaccess die op de server staat (of maakt er een)
+    en laat de rest ongemoeid."""
+    tekst = (bestaand or b"").decode("utf-8", errors="replace")
+    tekst = _zet_blok(tekst, HTACCESS_BEGIN, HTACCESS_EIND, HTACCESS_BLOK)
+    tekst = _zet_blok(tekst, HOTLINK_BEGIN, HOTLINK_EIND, HOTLINK_BLOK)
     return tekst.encode("utf-8")
 
 
@@ -1095,6 +1113,16 @@ def main(argv):
             except urllib.error.HTTPError as e:
                 status, inhoud = e.code, e.read().decode("utf-8", "replace")
             print(f"Live controle onbekend adres: HTTP {status}; eigen foutpagina = {'ja' if 'Pagina niet gevonden' in inhoud else 'nee'}.")
+            if kaarten:   # controle hotlinkbeveiliging: zonder verwijzer en met onze eigen site moet de afbeelding open, met een vreemde site niet
+                uitkomst = []
+                for naam, verw in (("zonder verwijzer", None), ("eigen site", cfg["base"] + "/"), ("vreemde site", "https://voorbeeld.example/pagina")):
+                    req = urllib.request.Request(cfg["base"] + "/" + kaarten[0]["img_vt"], headers={"User-Agent": "Mozilla/5.0 (controle)", **({"Referer": verw} if verw else {})})
+                    try:
+                        with urllib.request.urlopen(req, timeout=20) as r:
+                            uitkomst.append(f"{naam}: {r.status}")
+                    except urllib.error.HTTPError as e:
+                        uitkomst.append(f"{naam}: {e.code}")
+                print("Live controle hotlinkbeveiliging: " + "; ".join(uitkomst) + " (verwacht 200; 200; 403).")
         except Exception as exc:
             print(f"Live controle onbekend adres overgeslagen: {exc}")
         conn2 = get_connection()
