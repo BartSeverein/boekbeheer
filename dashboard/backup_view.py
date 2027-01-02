@@ -177,3 +177,75 @@ def search_frame(frame, text, columns):
     words = text.split()
     keep = [all(w in h for w in words) for h in haystack]
     return frame[keep]
+
+
+# ---------- Ansichtkaarten en aanmeldingen (sinds de uitbreiding van de dagelijkse back-up) ----------
+
+COMPARE_KAART_FIELDS = ["titel", "provincie", "plaats_id", "periode", "prijs", "amount", "locatie", "opmerking",
+                        "voorkant_scan_md5", "achterkant_scan_md5"]
+_NUMERIC_KAART = {"prijs", "amount", "plaats_id"}
+_TABLE_DATE_RE = re.compile(r"_\d{4}-\d{2}-\d{2}\.csv$", re.I)
+
+
+def read_backup_extra(files):
+    """
+    Haalt uit dezelfde bestanden (zip of losse CSV's) de tabellen van de ansichtkaarten en de aanmeldingen.
+    Geeft {"kaarten": DataFrame of None, "meldingen": DataFrame of None, "tabellen": {naam: DataFrame}} terug; 'tabellen'
+    bevat alle kaart_*-tabellen (plaatsen, thema's, uitgevers, ...). Oudere back-ups hebben deze bestanden niet: dan is alles leeg.
+    """
+    kaarten = meldingen = None
+    tabellen = {}
+    for name, data in files:
+        parts = []
+        if name.lower().endswith(".zip"):
+            try:
+                with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                    parts = [(m, zf.read(m)) for m in zf.namelist() if m.lower().endswith(".csv")]
+            except zipfile.BadZipFile:
+                continue
+        elif name.lower().endswith(".csv"):
+            parts = [(name, data)]
+        for member, content in parts:
+            base = member.replace("\\", "/").rsplit("/", 1)[-1]
+            table = _TABLE_DATE_RE.sub("", base)
+            if not content.strip():
+                continue
+            if table == "meldingen":
+                meldingen = _read_csv_bytes(content)
+            elif table == "kaarten":
+                kaarten = _to_numeric(_read_csv_bytes(content), ["prijs", "amount", "plaats_id"])
+            elif table.startswith("kaart"):
+                tabellen[table] = _read_csv_bytes(content)
+    return {"kaarten": kaarten, "meldingen": meldingen, "tabellen": tabellen}
+
+
+def _compare_keyed(backup, current, fields, key, numeric=()):
+    """Vergelijking op een tekstsleutel (kaartnummer). Geeft (alleen_in_backup, alleen_nu, verschillen) terug."""
+    b = backup.copy()
+    c = current.copy()
+    b[key] = b[key].astype(str)
+    c[key] = c[key].astype(str)
+    b = b.drop_duplicates(subset=[key]).set_index(key)
+    c = c.drop_duplicates(subset=[key]).set_index(key)
+    only_backup = sorted(set(b.index) - set(c.index))
+    only_now = sorted(set(c.index) - set(b.index))
+    use = [f for f in fields if f in b.columns and f in c.columns]
+    rows = []
+    for k in sorted(set(b.index) & set(c.index)):
+        for f in use:
+            bv, cv = _norm(b.loc[k, f], f in numeric), _norm(c.loc[k, f], f in numeric)
+            if bv != cv:
+                rows.append({key: k, "veld": f, "back-up": bv, "nu": cv})
+    return only_backup, only_now, pd.DataFrame(rows, columns=[key, "veld", "back-up", "nu"])
+
+
+def compare_kaarten(backup, current):
+    """Vergelijkt de kaarten uit de back-up met de huidige database (ook de scans, via het controlegetal)."""
+    return _compare_keyed(backup, pd.DataFrame(current), COMPARE_KAART_FIELDS, "kaartnummer", _NUMERIC_KAART)
+
+
+def compare_meldingen(backup, current_rows):
+    """Vergelijkt aanmeldingen op (e-mail, plaats). Geeft (alleen_in_backup, alleen_nu) als lijsten van (e-mail, plaats)."""
+    b = {(str(r["email"]).strip().lower(), str(r["plaats"]).strip().lower()) for _, r in backup.iterrows()}
+    c = {(str(r["email"]).strip().lower(), str(r["plaats"]).strip().lower()) for r in current_rows}
+    return sorted(b - c), sorted(c - b)

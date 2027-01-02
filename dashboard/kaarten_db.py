@@ -600,8 +600,13 @@ def buren_importeren(regels):
         plaatsen += 1
         bijgewerkt.add(p["id"])
         gezien = set()
-        for volgorde, naam in enumerate(x.strip() for x in re.split(r"[;,|\n]+", tekst or "") if x.strip()):
-            b, fout = zoek(naam, p["provincie"])
+        for volgorde, naam in enumerate(x.strip() for x in re.split(r"[;|\n]+|,(?![^(]*\))", tekst or "") if x.strip()):
+            m = re.match(r"^(.*?)\s*\(([^)]+)\)$", naam)   # 'Laren (Noord Holland)': buur uit een andere provincie
+            if m:
+                naam, prov_buur = m.group(1).strip(), m.group(2).strip()
+            else:
+                prov_buur = p["provincie"]
+            b, fout = zoek(naam, prov_buur)
             if not b:
                 (onbekend if fout == "onbekend" else dubbelzinnig).append(f"{naam} (buur van {p['naam']})")
                 continue
@@ -738,3 +743,15 @@ def volgende_onvolledige(overslaan=()):
         {"s": list(overslaan)},
     )
     return rows[0]["kaartnummer"] if rows else None
+
+
+def kaarten_voor_vergelijking():
+    """Alle kaarten zonder scans, met grootte en controlegetal van de scans: voor het vergelijken met een back-up (pagina Back-up bekijken)."""
+    return _query(
+        """
+        SELECT kaartnummer, titel, provincie, plaats_id, periode, prijs, amount, locatie, opmerking,
+               octet_length(voorkant) AS voorkant_scan_bytes, md5(voorkant) AS voorkant_scan_md5,
+               octet_length(achterkant) AS achterkant_scan_bytes, md5(achterkant) AS achterkant_scan_md5
+        FROM kaarten ORDER BY kaartnummer
+        """
+    )
