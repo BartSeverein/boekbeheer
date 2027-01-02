@@ -157,7 +157,7 @@ with tab_invullen:
             beginwaarden = None
         velden, themas, fout = kaarten_ui.velden_formulier(formulier_prefix(), beginwaarden)
         col_a, col_b = st.columns([2, 1])
-        if col_a.button("Opslaan en volgende", type="primary", key=f"kb_opslaan_{nummer}"):
+        if col_a.button(f"{nummer} opslaan en volgende", type="primary", key=f"kb_opslaan_{nummer}"):
             if fout:
                 st.error(fout)
             else:
