@@ -39,5 +39,7 @@ jobs:
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
+          WEBSHOP_DATA_KEY: ${{ secrets.WEBSHOP_DATA_KEY }}
+          WEBSHOP_BASE_URL: ${{ secrets.WEBSHOP_BASE_URL }}
           TRIGGER_SOURCE: ${{ github.event.inputs.trigger_source }}
           PYTHONUNBUFFERED: "1"
