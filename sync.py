@@ -4856,6 +4856,9 @@ def send_daily_csv_export():
             if melding_file:
                 extra_files.append(melding_file)
                 kaart_tekst += f", {melding_n} aanmeldingen"
+            else:
+                warnings.append("de aanmeldingen voor nieuwe kaarten zitten NIET in deze back-up (WEBSHOP_DATA_KEY is niet doorgegeven aan de back-up: "
+                                "staat hij in de workflow daily-csv-export.yml en als secret in GitHub?)")
         except Exception as e:
             warnings.append(f"de aanmeldingen voor nieuwe kaarten zitten NIET in deze back-up ({e})")
         zip_bytes = _build_backup_zip(today_str, books_rows, orders_rows, extra_files)
