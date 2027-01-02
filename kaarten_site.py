@@ -417,6 +417,22 @@ def geocodeer_plaats(naam, provincie):
     return None
 
 
+# Plaatsen die hemelsbreed dichtbij liggen maar tussen wie water zit, zijn geen buren. Paren (kleine letters), hier zelf aan toe te voegen.
+NOOIT_BUREN = {frozenset(p) for p in [
+    ("stavoren", "andijk"), ("stavoren", "bovenkarspel"), ("stavoren", "grootebroek"), ("stavoren", "enkhuizen"), ("stavoren", "den oever"),
+    ("stavoren", "medemblik"), ("den oever", "andijk"),
+]}
+# Eilandplaatsen: automatisch ook alles met provincie 'Waddeneilanden'. Een eiland is nooit buur van de vaste wal, en eilanden onderling
+# alleen binnen EILAND_MAX_KM (dus wel twee plaatsen op hetzelfde eiland, niet Ameland en Terschelling).
+EILAND_PLAATSEN = {"texel", "den burg", "de koog", "de cocksdorp", "oudeschild", "oosterend", "den hoorn", "de waal", "ameland", "hollum",
+                   "ballum", "terschelling", "west-terschelling", "midsland", "formerum", "vlieland", "oost-vlieland", "schiermonnikoog"}
+EILAND_MAX_KM = 12
+
+
+def _is_eiland(naam, prov):
+    return _norm_prov(prov) == "waddeneilanden" or (naam or "").strip().lower() in EILAND_PLAATSEN
+
+
 def _afstand_km(a, b):
     import math
     p1, p2 = math.radians(a[0]), math.radians(b[0])
@@ -456,14 +472,24 @@ def bereken_buren(conn, kaarten, geocoder=geocodeer_plaats, max_zoek=600, log=pr
             if gezocht or fouten:
                 log(f"Ligging van plaatsen opgezocht bij PDOK: {nieuw} gevonden, {gezocht - nieuw} niet gevonden"
                     + (f", {fouten} niet bereikbaar (volgende run opnieuw)." if fouten else "."))
-        punten = {}
+        punten, eiland = {}, set()
         for naam, prov in namen:
             r = alle.get((prov, naam))
             if r and r["lat"] is not None and not (r["lat"] == 0 and r["lon"] == 0):
                 punten.setdefault(naam, (r["lat"], r["lon"]))
+                if _is_eiland(naam, prov):
+                    eiland.add(naam)
+        if eiland:
+            log("Eilandplaatsen (alleen buren op hetzelfde eiland): " + ", ".join(sorted(eiland)) + ".")
         for naam, p in punten.items():
+            def toegestaan(n, d):
+                if frozenset((naam.lower(), n.lower())) in NOOIT_BUREN:
+                    return False
+                if (naam in eiland) != (n in eiland):
+                    return False
+                return d <= EILAND_MAX_KM if naam in eiland else True
             dichtbij = sorted((_afstand_km(p, q), n) for n, q in punten.items() if n != naam)
-            gekozen = [(d, n) for d, n in dichtbij if 0.05 < d <= 25][:10]
+            gekozen = [(d, n) for d, n in dichtbij if 0.05 < d <= 25 and toegestaan(n, d)][:10]
             uit[naam] = [n for d, n in gekozen]
             ver = [f"{n} {d:.0f} km" for d, n in gekozen if d > 15]
             if ver:   # controle op vreemde buren (verkeerde ligging of water ertussen): zichtbaar in het log
