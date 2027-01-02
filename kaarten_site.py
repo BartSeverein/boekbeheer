@@ -350,21 +350,56 @@ PDOK_ZOEKNAAM = {
 }
 
 
-def geocodeer_plaats(naam, provincie):
-    """(lat, lon) van een plaats volgens PDOK Locatieserver (Kadaster), of None. Een plaats in 'Waddeneilanden' mag in elke provincie liggen."""
+def _pdok_docs(params):
     from urllib.parse import urlencode
     from urllib.request import Request, urlopen
+    req = Request("https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?" + urlencode(params, doseq=True), headers={"User-Agent": "severein-kaarten/1.0"})
+    with urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode("utf-8")).get("response", {}).get("docs", [])
+
+
+def _punt_uit_doc(d):
+    lon, lat = d["centroide_ll"].replace("POINT(", "").replace(")", "").split()
+    return float(lat), float(lon)
+
+
+def _punt_op_land(doc, centrum):
+    """
+    Het middelpunt van een woonplaats bij PDOK is het midden van het hele gebied, en bij kustplaatsen zit daar water in (Harlingen en Enkhuizen
+    lagen zo in het IJsselmeer, Texel in de Waddenzee). Daarom: het midden (mediaan) van de straten van die plaats. Lukt dat niet,
+    of ligt het ver van het middelpunt, dan blijft het middelpunt.
+    """
+    try:
+        naam = doc.get("woonplaatsnaam") or doc.get("weergavenaam") or ""
+        params = {"q": "*:*", "rows": 100, "fl": "centroide_ll", "fq": [f'type:weg', f'woonplaatsnaam:"{naam}"']}
+        if doc.get("provincienaam"):
+            params["fq"].append(f'provincienaam:"{doc["provincienaam"]}"')
+        if not naam:
+            return centrum
+        punten = []
+        for d in _pdok_docs(params):
+            if d.get("centroide_ll"):
+                punten.append(_punt_uit_doc(d))
+        if len(punten) < 3:
+            return centrum
+        lats, lons = sorted(p[0] for p in punten), sorted(p[1] for p in punten)
+        mid = (lats[len(lats) // 2], lons[len(lons) // 2])
+        return mid if _afstand_km(centrum, mid) <= 15 else centrum
+    except Exception:
+        return centrum
+
+
+def geocodeer_plaats(naam, provincie):
+    """(lat, lon) van een plaats volgens PDOK Locatieserver (Kadaster), of None. Een plaats in 'Waddeneilanden' mag in elke provincie liggen."""
     want = _norm_prov(provincie)
     naam = PDOK_ZOEKNAAM.get((naam or "").strip().lower(), naam)
     for fq, soorten, q in (("type:woonplaats", {"woonplaats"}, naam), (None, {"woonplaats", "gemeente", "buurt", "wijk"}, naam),
                            (None, {"woonplaats", "gemeente", "buurt", "wijk"}, f"{naam} {provincie}")):
-        params = {"q": q, "rows": 10, "fl": "type,provincienaam,centroide_ll"}
+        params = {"q": q, "rows": 10, "fl": "type,provincienaam,centroide_ll,woonplaatsnaam,weergavenaam"}
         if fq:
             params["fq"] = fq
         try:
-            req = Request("https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?" + urlencode(params), headers={"User-Agent": "severein-kaarten/1.0"})
-            with urlopen(req, timeout=20) as r:
-                docs = json.loads(r.read().decode("utf-8")).get("response", {}).get("docs", [])
+            docs = _pdok_docs(params)
         except Exception:
             return "fout"   # storing is iets anders dan 'niet gevonden': dan niets vastleggen, de volgende run probeert het opnieuw
         for d in docs:
@@ -373,10 +408,12 @@ def geocodeer_plaats(naam, provincie):
             if want != "waddeneilanden" and _norm_prov(d.get("provincienaam")) != want:
                 continue
             try:
-                lon, lat = d["centroide_ll"].replace("POINT(", "").replace(")", "").split()
-                return float(lat), float(lon)
+                punt = _punt_uit_doc(d)
             except ValueError:
                 continue
+            if d.get("type") == "woonplaats":
+                punt = _punt_op_land({**d, "woonplaatsnaam": d.get("woonplaatsnaam") or d.get("weergavenaam")}, punt)
+            return punt
     return None
 
 
